@@ -69,4 +69,4 @@ a health condition is a reason to check with a doctor first.
 - A new file that the page needs must also be added to `FILES` in `docs/sw.js`, or it won't work offline.
 - Put this copy's settings in `docs/config.js` so template updates merge cleanly.
 - Updates: on GitHub use *Sync fork*, or `git remote add template https://github.com/awkto/workout-git`
-  and `git pull template main`.
+  and `git pull --no-rebase template main`.

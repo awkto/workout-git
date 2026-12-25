@@ -1,5 +1,6 @@
 'use strict';
 /* First-time setup and the "Saving" dialog */
+const SETUP_LINK = Store.readSetupLink();   // before nav.js puts its own route in the address
 const tokenUrl = repo => 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({
   name: 'workout app', description: 'Lets the workout app save to ' + (repo || 'my data repo'), contents: 'write', expires_in: '365', ...(repo?.includes('/') ? { target_name: repo.split('/')[0] } : {}) });
 
@@ -84,7 +85,7 @@ document.addEventListener('DOMContentLoaded', () => {
   dlg.addEventListener('close', () => setTimeout(refresh, 0));
   document.addEventListener('click', ev => { if (ev.target.closest('nav')) setTimeout(refresh, 0); });
 
-  const link = Store.readSetupLink();
+  const link = SETUP_LINK;
   renderStatus();
   if (link) {
     showWelcome();
