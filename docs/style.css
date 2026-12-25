@@ -771,3 +771,10 @@ dialog details { margin-top: 14px; }
 dialog summary { cursor: pointer; font-weight: 600; }
 dialog .err, dialog .bad { color: var(--bad); }
 dialog .err { margin: 10px 0; }
+#planEditor select { max-width: 100%; }
+#planEditor label { min-width: 0; }
+@media (max-width: 640px) {
+  #sync { padding: 10px 6px; }
+  #sync.ok { font-size: 0; }   /* saved: just the green dot, so the tabs keep their room */
+  #sync.ok::before { margin-right: 0; }
+}
