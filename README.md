@@ -31,7 +31,8 @@ An AI coding assistant can do steps 1 to 3 for you: point it at this repo and
 With a paid GitHub plan, one private repo can hold both the app and the data, because Pages also
 works from private repos there. Copy this repo into a private one, turn on Pages with *GitHub
 Actions* as the source, and set `repo` in `docs/config.js` to that same repo. Only `docs/` is
-published.
+published. If your account has no Actions minutes left for private repos, run
+`scripts/publish.sh` after app changes and let Pages deploy from the `gh-pages` branch instead.
 
 ## Good to know
 
