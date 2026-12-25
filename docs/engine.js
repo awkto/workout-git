@@ -1,0 +1,597 @@
+'use strict';
+/* The app's rules: checks what is saved, and works out plans, cycles, totals and records.
+   Pure functions over a "db" object (one list per file in the data folder), no network and no DOM,
+   so it runs the same in the browser and in Node (tests, scripts/check-data.js). */
+const Engine = (() => {
+  class Bad extends Error { constructor(m) { super(m); this.status = 400; } }
+  class Missing extends Error { constructor(m = 'not found') { super(m); this.status = 404; } }
+
+  const TABLES = ['entries', 'plans', 'sessions', 'body', 'scans', 'foods', 'food_log', 'settings'];
+  const SCHEDULES = ['weekdays', 'rotation'], WEEK_MODES = ['calendar', 'cycles'], UNITS = ['reps', 'sec', 'min', 'km'];
+  // per-set lists besides reps/weights/rir: [label, whole number?, max]
+  const CARDIO = {
+    dist: ['distance (km)', false, 300], spd_lo: ['min speed (km/h)', false, 60], spd_hi: ['max speed (km/h)', false, 60],
+    incline: ['incline (%)', false, 40], hr_avg: ['average HR', true, 250], hr_max: ['peak HR', true, 250],
+    rest: ['rest (s)', true, 3600],
+  };
+  const SPLIT_FIELDS = { spd: ['split speed (km/h)', false, 60], hr_avg: ['split average HR', true, 250], hr_max: ['split peak HR', true, 250] };
+  const MAX_SPLITS = 1000;
+  const BODY_FIELDS = {
+    weight: ['Weight', 'kg', 400], waist: ['Waist', 'cm', 300], body_fat: ['Body fat', '%', 80],
+    muscle: ['Skeletal muscle', 'kg', 200], visceral: ['Visceral fat', 'level', 60],
+    fat_mass: ['Fat mass', 'kg', 300], lean_mass: ['Lean mass', 'kg', 300],
+    sleep: ['Sleep', 'h', 24], water: ['Water', 'L', 20],
+  };
+  const COMPOSITION = ['body_fat', 'fat_mass', 'lean_mass'];
+  const SCAN_METRICS = [
+    ['General', [['weight', 'Weight', 'kg', 400], ['height', 'Height', 'cm', 250], ['age', 'Age', 'years', 120],
+      ['bio_age', 'Bio age', 'years', 120], ['bwi', 'BWI score', '/10', 10]]],
+    ['Body composition', [['lean_mass', 'Lean body mass', 'kg', 300], ['skeletal_muscle', 'Skeletal muscle mass', 'kg', 200],
+      ['protein', 'Protein', 'kg', 100], ['mineral', 'Mineral', 'kg', 50], ['body_water', 'Total body water', 'kg', 200],
+      ['fat_mass', 'Body fat mass', 'kg', 300], ['body_fat', 'Body fat', '%', 80],
+      ['subcut_fat', 'Subcutaneous fat mass', 'kg', 300], ['visceral_mass', 'Visceral fat mass', 'kg', 50],
+      ['visceral_area', 'Visceral fat area', 'cm²', 1000], ['visceral_level', 'Visceral fat level', 'level', 60],
+      ['icf', 'Intracellular fluid', 'kg', 200], ['ecf', 'Extracellular fluid', 'kg', 200]]],
+    ['Segmental lean', [['lean_arm_l', 'Left arm lean', 'kg', 50], ['lean_arm_r', 'Right arm lean', 'kg', 50],
+      ['lean_torso', 'Torso lean', 'kg', 150], ['lean_leg_l', 'Left leg lean', 'kg', 80], ['lean_leg_r', 'Right leg lean', 'kg', 80]]],
+    ['Segmental fat', [['fat_arm_l', 'Left arm fat', 'kg', 50], ['fat_arm_r', 'Right arm fat', 'kg', 50],
+      ['fat_torso', 'Torso fat', 'kg', 150], ['fat_leg_l', 'Left leg fat', 'kg', 80], ['fat_leg_r', 'Right leg fat', 'kg', 80]]],
+    ['Waist and metabolism', [['abdominal', 'Abdominal circumference', 'cm', 300], ['whr', 'Waist-to-hip ratio', '', 3],
+      ['bmr', 'Basal metabolic rate', 'kcal', 10000], ['tee', 'Total energy expenditure', 'kcal', 15000]]],
+    ['Recommendations', [['rec_kcal', 'Daily calories', 'kcal', 10000, true], ['rec_protein', 'Protein', 'g', 1000, true],
+      ['rec_carbs', 'Carbohydrates', 'g', 2000, true], ['rec_fat', 'Fat', 'g', 1000, true]]],
+  ].flatMap(([group, items]) => items.map(([key, label, unit, hi, range]) => ({ key, label, unit, group, hi, range: !!range })));
+  const SCAN_KEYS = {};
+  for (const m of SCAN_METRICS) {
+    if (m.range) { SCAN_KEYS[m.key + '_lo'] = [m.label + ' (low)', m.hi]; SCAN_KEYS[m.key + '_hi'] = [m.label + ' (high)', m.hi]; }
+    else SCAN_KEYS[m.key] = [m.label, m.hi];
+  }
+  const NUTRIENTS = { protein: ['Protein', 'g', 300], kcal: ['Calories', 'kcal', 5000], carbs: ['Carbs', 'g', 1000], fat: ['Fat', 'g', 500] };
+  const SETTINGS = { protein_per_kg: [1.6, 0.5, 4] };   // default, min, max
+  const FALLBACK_KG = 75;
+
+  /* ---------- small helpers ---------- */
+  const lc = s => String(s ?? '').toLowerCase();
+  const blank = v => v === null || v === undefined || v === '';
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const squash = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const text = (v, max) => String(v ?? '').trim().slice(0, max);
+  const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  // round to n decimals; exact halves go to the even digit
+  function round(x, n = 0) {
+    const p = 10 ** n, s = x * p;
+    if (Math.abs(s % 1) === 0.5 && Number.isInteger(x * 2 ** (n + 1))) { const f = Math.floor(s); return (f % 2 === 0 ? f : f + 1) / p; }
+    return Number(x.toFixed(n)) || 0;
+  }
+  function parseNum(v) {
+    const s = String(v).trim();
+    return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s) ? Number(s) : NaN;
+  }
+  function num(v, label, lo, hi) {
+    const x = parseNum(String(v).replace(',', '.'));
+    if (Number.isNaN(x)) throw new Bad(`${label} must be a number`);
+    if (x < lo || x > hi) throw new Bad(`${label} out of range`);
+    return x;
+  }
+  function int(v, name, lo = 0, hi = 100000, allowNone = false) {
+    if (allowNone && blank(v)) return null;
+    const n = typeof v === 'number' ? Math.trunc(v) : /^\s*[+-]?\d+\s*$/.test(String(v)) ? Number(v) : NaN;
+    if (!Number.isFinite(n)) throw new Bad(`${name} must be a whole number`);
+    if (n < lo || n > hi) throw new Bad(`${name} must be between ${lo} and ${hi}`);
+    return n;
+  }
+
+  /* ---------- dates: ISO day strings, counted in UTC so daylight saving never shifts a day ---------- */
+  const toMs = d => Date.parse(d + 'T00:00:00Z');
+  const toDay = ms => new Date(ms).toISOString().slice(0, 10);
+  const addDays = (d, n) => toDay(toMs(d) + n * 864e5);
+  const dayDiff = (a, b) => Math.round((toMs(b) - toMs(a)) / 864e5);
+  const weekdayMon = d => (new Date(toMs(d)).getUTCDay() + 6) % 7;
+  const monday = d => addDays(d, -weekdayMon(d));
+  function parseDay(v) {
+    const s = String(v);
+    if (!/^\d{4}-\d\d-\d\d$/.test(s) || Number.isNaN(toMs(s)) || toDay(toMs(s)) !== s) throw new Bad(`bad date: ${s}`);
+    return s;
+  }
+
+  /* ---------- parsing what people type ---------- */
+  // [20,18,15], "20,18,15", "3x20", or "20" (+ sets); times as m:ss become seconds
+  function parseReps(v, sets) {
+    let reps;
+    if (Array.isArray(v)) reps = v.map(x => int(x, 'reps'));
+    else {
+      const s = lc(v).replace(/\s+/g, '');
+      let m;
+      if (s.includes(':')) reps = s.split(/[,/+]/).map(t => {
+        const x = t.match(/^(\d+):([0-5]\d)$/);
+        if (!x) throw new Bad('time: use m:ss, e.g. 12:00');
+        return +x[1] * 60 + +x[2];
+      });
+      else if ((m = s.match(/^(\d+)[x×*](\d+)$/))) { if (+m[1] > 100) throw new Bad('reps out of range'); reps = Array(+m[1]).fill(+m[2]); }
+      else if (/^\d+(?:[,/+]\d+)+$/.test(s)) reps = s.split(/[,/+]/).map(Number);
+      else if (/^\d+$/.test(s)) reps = Array(blank(sets) ? 1 : int(sets, 'sets', 1, 100)).fill(+s);
+      else throw new Bad('reps: use 20, 3x20 or 20,18,15');
+    }
+    if (!reps.length || reps.length > 100 || reps.some(r => r < 0 || r > 100000)) throw new Bad('reps out of range');
+    return reps;
+  }
+  // optional numbers per set: a list, "60,60,57.5", "60" (all sets) or "". Fewer values than sets: the last carries on
+  function parsePerSet(v, n, name, whole, hi) {
+    let raw;
+    if (Array.isArray(v)) raw = v.map(x => x == null ? '' : String(x));
+    else { const s = lc(v).replace(/\s+/g, '').replaceAll('kg', ''); raw = s ? s.split(/[,/;]/) : []; }
+    const out = raw.map(x => {
+      if (x === '' || x === '-' || x === 'bw') return null;
+      const val = whole && !/^[+-]?\d+$/.test(x) ? NaN : parseNum(x);
+      if (Number.isNaN(val)) throw new Bad(`${name}: use a number per set, e.g. 60,60,57.5`);
+      if (val < 0 || val > hi) throw new Bad(`${name} out of range`);
+      return round(val, 2);
+    });
+    if (!out.some(x => x !== null)) return [];
+    if (out.length > n) throw new Bad(`${name}: ${out.length} values for ${n} sets`);
+    while (out.length < n) out.push(out.at(-1));
+    return out;
+  }
+  // splits of each run: one item per set, null or {step: km, spd: [...], hr_avg: [...], hr_max: [...]}
+  function parseSplits(v, dists) {
+    if (typeof v === 'string') {
+      try { v = v.trim() ? JSON.parse(v) : null; } catch { throw new Bad('splits: send a list with one item per set'); }
+    }
+    if (v && typeof v === 'object' && !Array.isArray(v)) v = Object.keys(v).length ? [v] : null;
+    if (!v || v.length === 0) return [];
+    if (!Array.isArray(v)) throw new Bad('splits: send a list with one item per set');
+    if (v.length > dists.length) throw new Bad(`splits: ${v.length} items for ${dists.length} sets`);
+    const out = v.map((sp, i) => parseSplit(sp, dists[i], i));
+    if (!out.some(Boolean)) return [];
+    while (out.length < dists.length) out.push(null);
+    return out;
+  }
+  function parseSplit(sp, dist, i) {
+    if (sp == null || sp === '' || (typeof sp === 'object' && !Object.keys(sp).length)) return null;
+    const where = `set ${i + 1} splits`;
+    if (typeof sp !== 'object' || Array.isArray(sp)) throw new Bad(`${where}: use an object like {"step": 1, "spd": [8, 8.5, 9]}`);
+    const extra = Object.keys(sp).filter(k => k !== 'step' && !has(SPLIT_FIELDS, k)).sort();
+    if (extra.length) throw new Bad(`${where}: unknown field '${extra[0]}'`);
+    const lists = {};
+    for (const [k, [label, whole, hi]] of Object.entries(SPLIT_FIELDS)) {
+      let raw = sp[k];
+      if (typeof raw === 'string') raw = raw.trim().split(/[,;/\s]+/).filter(Boolean);
+      if (raw == null) continue;
+      if (!Array.isArray(raw)) throw new Bad(`${where}: ${k} must be a list, one value per split`);
+      const vals = raw.map(x => {
+        if (x === null || x === '' || x === '-') return null;
+        const val = whole && !/^\d+$/.test(String(x)) ? NaN : parseNum(x);
+        if (Number.isNaN(val)) throw new Bad(`${label}: use a number per split, e.g. 8, 8.5, 9`);
+        if (val <= 0 || val > hi) throw new Bad(`${label} out of range`);
+        return round(val, 2);
+      });
+      if (vals.some(x => x !== null)) lists[k] = vals;
+    }
+    const keys = Object.keys(lists);
+    if (!keys.length) return null;
+    const n = lists[keys[0]].length;
+    if (keys.some(k => lists[k].length !== n)) throw new Bad(`${where}: ${keys.map(k => `${lists[k].length} ${k}`).join(', ')} values: give one per split`);
+    if (n > MAX_SPLITS) throw new Bad(`${where}: at most ${MAX_SPLITS} splits`);
+    let step = blank(sp.step) ? 1 : parseNum(sp.step);
+    if (Number.isNaN(step)) throw new Bad(`${where}: step must be a distance in km, e.g. 1, 0.5 or 0.1`);
+    if (step < 0.01 || step > 100) throw new Bad(`${where}: step must be between 0.01 and 100 km`);
+    step = round(step, 3);
+    if (!dist) throw new Bad(`${where}: the run needs a distance`);
+    if (!((n - 1) * step + 1e-6 < dist && dist <= n * step + step * 0.1 + 1e-6))
+      throw new Bad(`${where}: ${n} splits of ${g(step)} km don't fit ${g(dist)} km (that is ${Math.max(1, Math.ceil((dist - 1e-6) / step))} splits)`);
+    (lists.hr_avg || []).forEach((a, j) => {
+      const m = lists.hr_max?.[j];
+      if (a != null && m != null && a > m) throw new Bad(`${where}: split ${j + 1} average HR is above its peak`);
+    });
+    return { step, ...lists };
+  }
+
+  /* ---------- the db ---------- */
+  function emptyDb() { return { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], settings: {} }; }
+  const clone = x => JSON.parse(JSON.stringify(x));
+
+  // Files may be edited by hand or by an assistant: fill in ids that are missing or used twice.
+  function normalise(db) {
+    const out = { ...emptyDb(), ...db };
+    for (const t of TABLES) {
+      if (t === 'settings') { if (!out.settings || typeof out.settings !== 'object' || Array.isArray(out.settings)) throw new Error('settings.json must be an object'); continue; }
+      if (!Array.isArray(out[t])) throw new Error(`${t}.json must be a list`);
+      if (t === 'body' || t === 'scans') continue;
+      const seen = new Set();
+      let max = out[t].reduce((m, r) => Number.isInteger(r?.id) ? Math.max(m, r.id) : m, 0);
+      for (const r of out[t]) { if (!Number.isInteger(r.id) || seen.has(r.id)) r.id = ++max; seen.add(r.id); }
+    }
+    return out;
+  }
+  // one record per line, so each change is a small, readable diff
+  function serialise(table, value) {
+    if (table === 'settings' || table === 'plans') return JSON.stringify(value, null, 2) + '\n';
+    return value.length ? '[\n' + value.map(r => JSON.stringify(r)).join(',\n') + '\n]\n' : '[]\n';
+  }
+
+  function canonExercise(db, name, extra) {
+    name = String(name ?? '').replace(/\s+/g, ' ').trim();
+    if (!name || name.length > 60) throw new Bad('exercise name required (max 60 chars)');
+    const k = lc(name);
+    const hit = db.entries.find(e => lc(e.exercise) === k)?.exercise
+      ?? db.plans.flatMap(p => p.phases || []).find(p => lc(p.exercise) === k)?.exercise
+      ?? db.plans.flatMap(p => p.days || []).flatMap(d => d.items || []).find(i => lc(i.exercise) === k)?.exercise ?? name;
+    if (!extra) return hit;
+    if (!extra.has(k)) extra.set(k, hit);
+    return extra.get(k);
+  }
+
+  /* ---------- writes ---------- */
+  function saveEntry(db, body, ctx, id) {
+    const day = parseDay(body.day), exercise = canonExercise(db, body.exercise);
+    const reps = parseReps(body.reps, body.sets), n = reps.length;
+    const weights = parsePerSet(body.weights, n, 'weight (kg)', false, 1000);
+    const rir = parsePerSet(body.rir, n, 'RIR', true, 20);
+    const old = id != null ? db.entries.find(e => e.id === id) : null;
+    if (id != null && !old) throw new Missing();
+    // a list left out of an update keeps what is stored
+    const keep = k => has(body, k) || !old ? body[k] : (old[k] || []).slice(0, n);
+    const cardio = {};
+    for (const [k, [label, whole, hi]] of Object.entries(CARDIO)) cardio[k] = parsePerSet(keep(k), n, label, whole, hi);
+    const splits = parseSplits(keep('splits'), cardio.dist.length ? cardio.dist : Array(n).fill(null));
+    splits.forEach((sp, i) => {   // the speed range follows the splits unless this request gives one
+      const spd = (sp?.spd || []).filter(x => x !== null);
+      if (!spd.length) return;
+      for (const [k, v] of [['spd_lo', Math.min(...spd)], ['spd_hi', Math.max(...spd)]]) {
+        if (!cardio[k].length) cardio[k] = Array(n).fill(null);
+        if (!has(body, k) || cardio[k][i] === null) cardio[k][i] = v;
+      }
+    });
+    cardio.spd_lo.forEach((lo, i) => { const hi = cardio.spd_hi[i]; if (lo != null && hi != null && lo > hi) throw new Bad(`set ${i + 1}: min speed is above max speed`); });
+    const rec = { id: old ? old.id : ctx.id, day, session: squash(body.session, 60), exercise, reps };
+    for (const [k, v] of Object.entries({ weights, rir, ...cardio, splits })) if (v.length) rec[k] = v;
+    rec.note = text(body.note, 500);
+    rec.created = old?.created || ctx.at;
+    if (old) db.entries[db.entries.indexOf(old)] = rec; else put(db.entries, rec);
+    return entryOut(rec);
+  }
+  function put(list, rec) { const i = list.findIndex(r => r.id === rec.id); if (i >= 0) list[i] = rec; else list.push(rec); }
+
+  function savePlan(db, body, ctx, id) {
+    const name = text(body.name, 80) || 'Plan', start = parseDay(body.start), notes = text(body.notes, 5000);
+    const schedule = body.schedule || 'weekdays', weeks = body.weeks || 'calendar';
+    if (!SCHEDULES.includes(schedule)) throw new Bad('schedule must be weekdays or rotation');
+    if (!WEEK_MODES.includes(weeks)) throw new Bad('weeks must be calendar or cycles');
+    const first_week = int(body.first_week || 1, 'first week/cycle', 1, 1000);
+    const ends = body.ends ? parseDay(body.ends) : null;
+    if (ends && ends < start) throw new Bad('the plan ends before it starts');
+    const seen = new Map();
+    const range = (x, what) => {
+      const from_week = int(x.from_week, `${what} from week`, 1, 1000), to_week = int(x.to_week, `${what} to week`, 1, 1000, true);
+      if (to_week !== null && to_week < from_week) throw new Bad(`${what}: 'to week' is before 'from week'`);
+      return { from_week, to_week };
+    };
+    const phases = (body.phases || []).map((p, i) => ({
+      exercise: canonExercise(db, p.exercise, seen), ...range(p, `phase ${i + 1}`),
+      days: int(p.days, 'days/week', 1, 7), sets: int(p.sets, 'sets', 1, 100), reps: int(p.reps, 'reps', 1, 100000),
+    }));
+    const days = (body.days || []).map((d, i) => {
+      const dname = squash(d.name, 60);
+      if (!dname) throw new Bad(`workout ${i + 1}: name required`);
+      return {
+        name: dname, weekday: int(d.weekday, 'weekday', 0, 6, true), rest_after: int(d.rest_after || 0, 'rest days after', 0, 7), optional: !!d.optional,
+        items: (d.items || []).map((it, j) => {
+          const rep_lo = int(it.rep_lo, 'reps from', 1, 100000), rep_hi = int(it.rep_hi, 'reps to', 1, 100000, true) || rep_lo;
+          if (rep_hi < rep_lo) throw new Bad(`${dname}, exercise ${j + 1}: rep range is backwards`);
+          const unit = it.unit || 'reps';
+          if (!UNITS.includes(unit)) throw new Bad(`unit must be one of ${UNITS.join(', ')}`);
+          return { exercise: canonExercise(db, it.exercise, seen), sets: int(it.sets, 'sets', 1, 100), rep_lo, rep_hi, unit, rest: int(blank(it.rest) ? 90 : it.rest, 'rest (s)', 0, 3600) };
+        }),
+      };
+    });
+    const blocks = (body.blocks || []).map((b, i) => ({
+      name: text(b.name, 60) || `Block ${i + 1}`, ...range(b, `block ${i + 1}`),
+      max_sets: int(b.max_sets, 'max sets', 1, 100, true), rir: text(b.rir, 20), notes: text(b.notes, 1000),
+    }));
+    const old = id != null ? db.plans.find(p => p.id === id) : null;
+    if (id != null && !old) throw new Missing();
+    const rec = { id: old ? old.id : ctx.id, name, start, ends, active: !!body.active, schedule, weeks, first_week, notes, days, blocks, phases };
+    if (rec.active) for (const p of db.plans) p.active = false;
+    if (old) db.plans[db.plans.indexOf(old)] = rec; else put(db.plans, rec);
+    return { id: rec.id };
+  }
+
+  const bodyRow = r => ({ day: r.day, ...Object.fromEntries(Object.keys(BODY_FIELDS).map(k => [k, r[k] ?? null])), note: r.note || '' });
+  function saveBody(db, body) {
+    const day = parseDay(body.day), vals = {};
+    for (const [f, [label, , hi]] of Object.entries(BODY_FIELDS)) {
+      if (!has(body, f) || body[f] === '' || body[f] === undefined) continue;
+      if (body[f] === null) { vals[f] = null; continue; }
+      const v = parseNum(String(body[f]).replace(',', '.'));
+      if (Number.isNaN(v)) throw new Bad(`${label} must be a number`);
+      if (v <= 0 || v > hi) throw new Bad(`${label} out of range`);
+      vals[f] = round(v, 2);
+    }
+    if (!blank(body.lean_pct) && !has(vals, 'body_fat')) vals.body_fat = round(100 - num(body.lean_pct, 'Lean %', 20, 100), 2);
+    if (has(body, 'note')) vals.note = text(body.note, 1000);
+    if (!Object.keys(vals).length) throw new Bad('nothing to save');
+    let row = db.body.find(b => b.day === day);
+    composition(row, vals);
+    if (!row) db.body.push(row = { day });
+    for (const [k, v] of Object.entries(vals)) if (v === null || v === '') delete row[k]; else row[k] = v;
+    return bodyRow(row);
+  }
+  // keep weight = fat + lean and fat % = fat / weight, from whichever of them was sent
+  function composition(old, vals) {
+    let { weight: w = null, body_fat: p = null, fat_mass: f = null } = vals;
+    const l = vals.lean_mass ?? null;
+    if (!COMPOSITION.some(k => vals[k] != null)) {
+      if (w !== null && old?.body_fat != null) p = old.body_fat; else return;
+    }
+    if (w === null) {
+      if (f !== null && l !== null) w = f + l;
+      else if (p !== null && f !== null) w = f * 100 / p;
+      else if (p !== null && l !== null) w = l * 100 / (100 - p);
+      else if (old?.weight != null) w = old.weight;
+      else throw new Bad('enter your weight too, so fat and lean can be worked out');
+    }
+    if (p !== null) { if (p < 1 || p > 80) throw new Bad('Fat % out of range'); f = w * p / 100; }
+    else if (f !== null) { if (f >= w) throw new Bad('fat mass must be less than weight'); }
+    else { if (l >= w) throw new Bad('lean mass must be less than weight'); f = w - l; }
+    Object.assign(vals, { weight: round(w, 2), fat_mass: round(f, 2), lean_mass: round(w - f, 2), body_fat: round(100 * f / w, 2) });
+  }
+
+  const scanRow = r => ({ day: r.day, time: r.time || '', source: r.source || '', metrics: { ...(r.metrics || {}) }, note: r.note || '' });
+  function saveScan(db, body) {
+    const day = parseDay(body.day), raw = body.metrics || {}, metrics = {};
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw new Bad('metrics must be an object');
+    for (const [k, v] of Object.entries(raw)) {
+      if (!has(SCAN_KEYS, k)) throw new Bad(`unknown scan metric ${k}`);
+      if (v == null || String(v).trim() === '') continue;
+      metrics[k] = round(num(v, SCAN_KEYS[k][0], 0, SCAN_KEYS[k][1]), 3);
+    }
+    for (const m of SCAN_METRICS) if (m.range && metrics[m.key + '_lo'] > metrics[m.key + '_hi']) throw new Bad(`${m.label} (low) is above the high end`);
+    if (!Object.keys(metrics).length) throw new Bad('enter at least one measurement');
+    const time = String(body.time || '').trim();
+    if (time && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(time)) throw new Bad('time must be HH:MM');
+    const rec = { day, time, source: squash(body.source || 'Body scan', 60), metrics, note: text(body.note, 1000) };
+    if (has(metrics, 'weight')) {   // the scan also fills that day's Body row
+      const sync = { day, weight: metrics.weight };
+      for (const [src, dst] of [['fat_mass', 'fat_mass'], ['skeletal_muscle', 'muscle'], ['visceral_level', 'visceral']]) if (has(metrics, src)) sync[dst] = metrics[src];
+      if (!has(metrics, 'fat_mass') && has(metrics, 'lean_mass')) sync.lean_mass = metrics.lean_mass;
+      if (!has(sync, 'fat_mass') && !has(sync, 'lean_mass') && has(metrics, 'body_fat')) sync.body_fat = metrics.body_fat;
+      saveBody(db, sync);
+    }
+    const i = db.scans.findIndex(s => s.day === day);
+    if (i >= 0) db.scans[i] = rec; else db.scans.push(rec);
+    return scanRow(rec);
+  }
+
+  const sessionRow = r => ({ id: r.id, day: r.day, name: r.name, minutes: r.minutes ?? null, started: r.started || null, finished: r.finished || null, note: r.note || '' });
+  function saveSession(db, body, ctx) {
+    const day = parseDay(body.day), name = squash(body.name, 60), vals = {};
+    if (!name) throw new Bad('workout name is required');
+    if (has(body, 'minutes')) vals.minutes = blank(body.minutes) ? null : Math.trunc(num(body.minutes, 'minutes', 1, 600));
+    for (const k of ['started', 'finished']) if (has(body, k)) {
+      if (body[k] && Number.isNaN(Date.parse(body[k]))) throw new Bad(`bad ${k} time`);
+      vals[k] = body[k] || null;
+    }
+    if (has(body, 'note')) vals.note = text(body.note, 500);
+    let row = db.sessions.find(s => s.day === day && s.name === name);
+    if (!row) put(db.sessions, row = { id: ctx.id, day, name });
+    Object.assign(row, vals);
+    return sessionRow(row);
+  }
+
+  const foodRow = r => ({ id: r.id, name: r.name, serving: r.serving || '', ...Object.fromEntries(Object.keys(NUTRIENTS).map(k => [k, r[k] ?? null])) });
+  function foodName(v) { const n = squash(v, 80); if (!n) throw new Bad('food name is required'); return n; }
+  function saveFood(db, body, ctx, id) {
+    const old = id != null ? db.foods.find(f => f.id === id) : null;
+    const vals = {};
+    if (id == null || has(body, 'name')) vals.name = foodName(body.name);
+    if (has(body, 'serving')) vals.serving = text(body.serving, 60);
+    for (const [k, [label, unit, hi]] of Object.entries(NUTRIENTS)) if (has(body, k)) vals[k] = blank(body[k]) ? null : round(num(body[k], `${label} (${unit})`, 0, hi), 1);
+    if (id != null && !old) throw new Missing();
+    const rowId = old ? old.id : ctx.id;
+    if (vals.name && db.foods.some(f => f.id !== rowId && lc(f.name) === lc(vals.name))) throw new Bad(`${vals.name} is already in your foods`);
+    if (old) {
+      if (vals.name && vals.name !== old.name) for (const l of db.food_log) if (lc(l.name) === lc(old.name)) l.name = vals.name;
+      Object.assign(old, vals);
+      return foodRow(old);
+    }
+    const rec = { id: rowId, ...vals };
+    put(db.foods, rec);
+    return foodRow(rec);
+  }
+  function logFood(db, body, ctx) {
+    const day = parseDay(body.day), given = foodName(body.name), servings = num(body.servings || 1, 'servings', 0.05, 50);
+    const extra = Object.fromEntries(['serving', ...Object.keys(NUTRIENTS)].filter(k => !blank(body[k])).map(k => [k, body[k]]));
+    let food = db.foods.find(f => lc(f.name) === lc(given));
+    if (!food) food = saveFood(db, { name: given, ...extra }, ctx);
+    else if (Object.keys(extra).length) food = saveFood(db, extra, ctx, food.id);
+    let row = db.food_log.find(l => l.day === day && lc(l.name) === lc(food.name));
+    if (row) row.servings = round(row.servings + servings, 2);
+    else put(db.food_log, row = { id: ctx.id, day, name: food.name, servings: round(servings, 2), created: ctx.at });
+    return { ...row };
+  }
+  function setServings(db, body, id) {
+    const servings = num(body.servings, 'servings', 0, 50), i = db.food_log.findIndex(l => l.id === id);
+    if (servings === 0) { if (i >= 0) db.food_log.splice(i, 1); return { ok: true }; }
+    if (i < 0) throw new Missing();
+    db.food_log[i].servings = round(servings, 2);
+    return { ...db.food_log[i] };
+  }
+  function saveSettings(db, body) {
+    for (const [k, v] of Object.entries(body)) {
+      if (!has(SETTINGS, k)) throw new Bad(`unknown setting ${k}`);
+      db.settings[k] = num(v, k, SETTINGS[k][1], SETTINGS[k][2]);
+    }
+    return getSettings(db);
+  }
+
+  // op: {method, path: "entries/12", body, id: id for a new record, at: ISO time}. Changes db in place; throws Bad or Missing.
+  function apply(db, op) {
+    const [table, key] = op.path.split('/'), body = op.body || {}, m = op.method;
+    const drop = (list, test) => { const i = list.findIndex(test); if (i >= 0) list.splice(i, 1); return { ok: true }; };
+    if (m === 'DELETE') {
+      if (table === 'body' || table === 'scans') return drop(db[table], r => r.day === parseDay(key));
+      if (table === 'foods') {
+        const f = db.foods.find(x => x.id === +key);
+        if (f && db.food_log.some(l => lc(l.name) === lc(f.name))) throw new Bad('this food is in your log: remove it from those days first');
+      }
+      if (['entries', 'plans', 'sessions', 'foods', 'food_log'].includes(table)) return drop(db[table], r => r.id === +key);
+      throw new Missing();
+    }
+    const id = m === 'PUT' ? +key : null;
+    switch (`${m} ${table}`) {
+      case 'POST entries': case 'PUT entries': return saveEntry(db, body, op, id);
+      case 'POST plans': case 'PUT plans': return savePlan(db, body, op, id);
+      case 'POST body': return saveBody(db, body);
+      case 'POST scans': return saveScan(db, body);
+      case 'POST sessions': return saveSession(db, body, op);
+      case 'POST foods': case 'PUT foods': return saveFood(db, body, op, id);
+      case 'POST food_log': return logFood(db, body, op);
+      case 'PUT food_log': return setServings(db, body, id);
+      case 'POST settings': return saveSettings(db, body);
+    }
+    throw new Missing();
+  }
+
+  /* ---------- reads ---------- */
+  function entryOut(r) {
+    const reps = r.reps, weights = r.weights || [], known = weights.filter(w => w != null), dist = r.dist || [];
+    const out = {
+      id: r.id, day: r.day, exercise: r.exercise, reps, sets: reps.length, total: reps.reduce((a, b) => a + b, 0), weights, rir: r.rir || [],
+      volume: round(weights.reduce((a, w, i) => a + (w != null && reps[i] != null ? w * reps[i] : 0), 0), 1), top: known.length ? Math.max(...known) : null,
+    };
+    for (const k of Object.keys(CARDIO)) out[k] = r[k] || [];
+    out.km = dist.length ? round(dist.reduce((a, d) => a + (d || 0), 0), 2) : null;
+    return { ...out, splits: r.splits || [], session: r.session || '', note: r.note || '' };
+  }
+  const newest = (a, b) => cmp(b.day, a.day) || b.id - a.id;
+  function getPlans(db) {
+    return db.plans.map(p => ({
+      id: p.id, name: p.name, start: p.start, active: !!p.active, notes: p.notes || '', schedule: p.schedule || 'weekdays', weeks: p.weeks || 'calendar',
+      first_week: p.first_week || 1, ends: p.ends || null, phases: (p.phases || []).map(x => ({ ...x, to_week: x.to_week ?? null })),
+      days: (p.days || []).map(d => ({ name: d.name, weekday: d.weekday ?? null, rest_after: d.rest_after || 0, optional: !!d.optional,
+        items: (d.items || []).map(i => ({ ...i, rep_hi: i.rep_hi ?? i.rep_lo, unit: i.unit || 'reps', rest: i.rest ?? 90 })) })),
+      blocks: (p.blocks || []).map(b => ({ name: b.name, from_week: b.from_week, to_week: b.to_week ?? null, max_sets: b.max_sets ?? null, rir: b.rir || '', notes: b.notes || '' })),
+    })).sort((a, b) => b.active - a.active || cmp(b.start, a.start) || b.id - a.id);
+  }
+  const inWeeks = (x, w) => x.from_week <= w && (x.to_week === null || w <= x.to_week);
+  const itemSets = (item, block) => block?.max_sets ? Math.min(item.sets, block.max_sets) : item.sets;
+
+  // Cycle N runs from the day after cycle N-1 ended until every required workout has been done once
+  function planCycles(plan, bySession, today) {
+    if (plan.start > today) return [];
+    const req = new Set(plan.days.filter(d => !d.optional).map(d => lc(d.name))), names = new Set(plan.days.map(d => lc(d.name)));
+    const byDay = new Map();
+    for (const { name, day, sets } of bySession.values()) if (names.has(name) && sets && plan.start <= day && day <= today) {
+      if (!byDay.has(day)) byDay.set(day, new Set());
+      byDay.get(day).add(name);
+    }
+    const out = [], o = plan.first_week || 1;
+    let first = plan.start, done = new Set();
+    for (const day of [...byDay.keys()].sort()) {
+      for (const n of byDay.get(day)) done.add(n);
+      if (req.size && [...req].every(n => done.has(n))) {
+        out.push({ n: out.length + o, first, last: day, closed: true });
+        first = addDays(day, 1); done = new Set();
+      }
+    }
+    if (first <= today) out.push({ n: out.length + o, first, last: today, closed: false });
+    return out;
+  }
+
+  function summary(entries, plans, today) {
+    const daily = new Map(), names = new Map();   // exercise -> day -> total
+    for (const e of entries) {
+      const k = lc(e.exercise);
+      if (!names.has(k)) { names.set(k, e.exercise); daily.set(k, new Map()); }
+      daily.get(k).set(e.day, (daily.get(k).get(e.day) || 0) + e.total);
+    }
+    const total = (k, d) => daily.get(k)?.get(d) || 0, sum = a => a.reduce((x, y) => x + y, 0);
+    const span = (from, n) => Array.from({ length: n }, (_, i) => addDays(from, i));
+    const plan = plans.find(p => p.active), weeks = [], current = [];
+    let curWeek = null, startMon = null;
+    const o = plan?.first_week || 1;
+    if (plan) {
+      startMon = monday(plan.start);
+      curWeek = Math.floor(dayDiff(startMon, monday(today)) / 7) + o;
+      for (let w = o; w <= curWeek; w++) {
+        const days = span(addDays(startMon, 7 * (w - o)), 7);
+        for (const ph of plan.phases.filter(p => inWeeks(p, w))) {
+          const per_day = days.map(d => total(lc(ph.exercise), d)), target = ph.days * ph.sets * ph.reps, done = sum(per_day);
+          const row = { week: w, start: days[0], end: days[6], exercise: ph.exercise, days: ph.days, sets: ph.sets, reps: ph.reps,
+            per_session: ph.sets * ph.reps, target, done, sessions: per_day.filter(t => t > 0).length, per_day, pct: target ? round(100 * done / target) : null };
+          weeks.push(row);
+          if (w === curWeek) current.push(row);
+        }
+      }
+    }
+    const weekDays = span(monday(today), 7);
+    let group_weeks = [], groups = [], block = null, cycleList = [];
+    const cycles = !!(plan && plan.weeks === 'cycles' && plan.days.length);
+    if (plan?.days.length) {
+      const bySession = new Map();
+      for (const e of entries) if (e.session) {
+        const k = lc(e.session) + '\n' + e.day;
+        if (!bySession.has(k)) bySession.set(k, { name: lc(e.session), day: e.day, sets: 0 });
+        bySession.get(k).sets += e.sets;
+      }
+      const inCycles = planCycles(plan, bySession, today);
+      const periods = cycles ? inCycles : Array.from({ length: Math.max(0, curWeek - o + 1) }, (_, i) => ({ n: i + o, first: addDays(startMon, 7 * i), last: addDays(startMon, 7 * i + 6), closed: false }));
+      if (cycles) curWeek = periods.length ? periods.at(-1).n : 0;
+      cycleList = inCycles.map(c => ({ cycle: c.n, start: c.first, end: c.last, closed: c.closed }));
+      for (const { n: w, first, last, closed } of periods) {
+        const days = span(first, dayDiff(first, last) + 1), b = plan.blocks.find(x => inWeeks(x, w)) || null;
+        const gs = plan.days.map(d => {
+          const sets = days.map(x => bySession.get(lc(d.name) + '\n' + x)?.sets || 0);
+          return { name: d.name, weekday: d.weekday, optional: d.optional, done_on: days.filter((_, i) => sets[i]), sets_planned: sum(d.items.map(i => itemSets(i, b))), sets_done: sum(sets) };
+        });
+        const req = gs.filter(x => !x.optional), planned = sum(req.map(x => x.sets_planned)), done = sum(gs.map(x => x.sets_done));
+        group_weeks.push({ week: w, start: days[0], end: days.at(-1), length: days.length, closed, block: b?.name ?? null,
+          sessions_planned: req.length, sessions_done: req.filter(x => x.done_on.length).length, extra_done: gs.filter(x => x.optional && x.done_on.length).length,
+          sets_planned: planned, sets_done: done, groups: gs, pct: planned ? round(100 * done / planned) : null });
+        if (w === curWeek) { groups = gs; block = b; }
+      }
+    }
+    const planned = new Set([...current.map(r => lc(r.exercise)), ...(plan?.days || []).flatMap(d => d.items.map(i => lc(i.exercise)))]);
+    const keys = [...names.keys()].sort(cmp), unplanned = [];
+    for (const k of keys) {
+      const per_day = weekDays.map(d => total(k, d));
+      if (!planned.has(k) && per_day.some(Boolean)) unplanned.push({ exercise: names.get(k), done: sum(per_day), per_day, sessions: per_day.filter(t => t > 0).length });
+    }
+    const stats = keys.map(k => {
+      const days = [...daily.get(k)], mine = entries.filter(e => lc(e.exercise) === k);
+      const best = days.reduce((a, b) => b[1] > a[1] || (b[1] === a[1] && b[0] > a[0]) ? b : a);
+      let heavy = null;
+      for (const e of mine) e.weights.forEach((w, i) => {
+        const x = [w, e.reps[i], e.day];
+        if (w != null && x[1] != null && (!heavy || (cmp(x[0], heavy[0]) || cmp(x[1], heavy[1]) || cmp(x[2], heavy[2])) > 0)) heavy = x;
+      });
+      const runs = mine.flatMap(e => e.dist.map((d, i) => [d, e.reps[i]])).filter(([d]) => d), sorted = days.map(d => d[0]).sort();
+      return { exercise: names.get(k), total: sum(days.map(d => d[1])), days: days.length,
+        ...(runs.length ? { km: round(sum(runs.map(r => r[0])), 2), best_pace: Math.min(...runs.map(([d, s]) => s / d)), longest_km: Math.max(...runs.map(r => r[0])) } : {}),
+        best_day: best[1], best_day_date: best[0], best_set: Math.max(...mine.flatMap(e => e.reps)),
+        top_weight: heavy?.[0] ?? null, top_weight_reps: heavy?.[1] ?? null, top_weight_date: heavy?.[2] ?? null, first: sorted[0], last: sorted.at(-1) };
+    });
+    return { today, plan_id: plan?.id ?? null, plan_week: curWeek, period: cycles ? 'cycle' : 'week', week_start: weekDays[0], weeks, current, unplanned, stats, group_weeks, groups, block, cycles: cycleList };
+  }
+
+  function getSettings(db) {
+    return Object.fromEntries(Object.entries(SETTINGS).map(([k, [d]]) => [k, Number(db.settings[k] ?? d)]));
+  }
+  function state(db, today) {
+    const entries = [...db.entries].sort(newest).map(entryOut), plans = getPlans(db), body = db.body.map(bodyRow).sort((a, b) => cmp(b.day, a.day));
+    const settings = getSettings(db), kg = body.find(b => b.weight != null)?.weight ?? null;
+    const foods = db.foods.map(f => ({ ...foodRow(f), uses: db.food_log.filter(l => lc(l.name) === lc(f.name)).length })).sort((a, b) => b.uses - a.uses || cmp(lc(a.name), lc(b.name)));
+    return clone({
+      entries, plans, body, sessions: db.sessions.map(sessionRow).sort(newest), scans: db.scans.map(scanRow).sort((a, b) => cmp(b.day, a.day)),
+      scan_metrics: SCAN_METRICS.map(({ hi, ...m }) => m), foods, food_log: [...db.food_log].sort((a, b) => cmp(b.day, a.day) || a.id - b.id), settings,
+      protein_target: { per_kg: settings.protein_per_kg, kg, grams: round(settings.protein_per_kg * (kg || FALLBACK_KG)) },
+      summary: summary(entries, plans, today),
+    });
+  }
+
+  // like printf %g: up to 6 significant digits, no trailing zeros
+  function g(x, digits = 6) { return String(Number(Number(x).toPrecision(digits))); }
+
+  return { apply, state, emptyDb, normalise, serialise, clone, round, g, addDays, monday, TABLES, SCAN_METRICS, BODY_FIELDS, NUTRIENTS, FALLBACK_KG, Bad, Missing };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;

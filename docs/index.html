@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>workout</title>
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#121314">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="workout">
+<link rel="stylesheet" href="style.css">
+<script src="vendor/chart.umd.min.js" defer></script>
+<script src="config.js" defer></script>
+<script src="engine.js" defer></script>
+<script src="feed.js" defer></script>
+<script src="store.js" defer></script>
+<script src="app.js" defer></script>
+<script src="gym.js" defer></script>
+<script src="body.js" defer></script>
+<script src="food.js" defer></script>
+<script src="graphs.js" defer></script>
+<script src="scans.js" defer></script>
+<script src="nav.js" defer></script>
+<script src="setup.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>workout</h1>
+  <button id="sync" title="Saving"></button>
+  <button id="rest" hidden title="Tap to dismiss"></button>
+  <nav>
+    <button data-tab="today" class="on">Today</button>
+    <button data-tab="entries">Entries</button>
+    <button data-tab="food">Food</button>
+    <button data-tab="graph">Graphs</button>
+    <button data-tab="scans">Scans</button>
+    <button data-tab="plan">Plan</button>
+  </nav>
+  <div class="ai">
+    <button id="copyAI" title="Copy the whole log as text, to paste into ChatGPT or Claude">Copy for AI</button>
+  </div>
+</header>
+
+<main>
+  <section id="tab-today">
+    <div class="card" id="workout" hidden></div>
+    <div class="card weekcard">
+      <h2 id="weekTitle">This week</h2>
+      <div id="weekBody"></div>
+    </div>
+    <div class="card" id="body"></div>
+    <div class="card" id="foodToday"></div>
+    <details class="card quickcard">
+      <summary><h2 id="quickTitle">Log a workout</h2><span class="muted small">for sets done outside a workout</span></summary>
+      <form id="quick" class="row">
+        <label>Date <input type="date" name="day" required></label>
+        <label class="grow">Exercise <input name="exercise" list="exlist" placeholder="Exercise" required autocomplete="off"></label>
+        <label class="num">Sets <input name="sets" type="number" min="1" max="100" value="1"></label>
+        <label class="reps">Reps / set <input name="reps" placeholder="12 or 12,11,10" required autocomplete="off" inputmode="numeric"></label>
+        <label class="kg">kg / set <input name="weights" placeholder="40 or 40,40,37.5" autocomplete="off" inputmode="decimal"></label>
+        <label class="rirf" title="Reps in reserve: how many more reps you could have done">RIR <input name="rir" placeholder="3 or 3,2,2" autocomplete="off" inputmode="numeric"></label>
+        <label class="grow">Note <input name="note" autocomplete="off"></label>
+        <button type="submit" class="primary">Add</button>
+      </form>
+      <div id="lastTime" class="lasttime"></div>
+      <div id="planned" class="planned"></div>
+    </details>
+  </section>
+
+  <section id="tab-entries" hidden>
+    <div class="toolbar">
+      <select id="entFilter"><option value="">All exercises</option></select>
+      <span id="entCount" class="muted"></span>
+      <span class="spacer"></span>
+      <button id="csv">Export CSV</button>
+    </div>
+    <div id="entCards"></div>
+    <div class="sheet entsheet">
+      <table id="entTable">
+        <thead><tr><th>Date</th><th>Day</th><th>Exercise</th><th class="n">Sets</th><th>Reps per set</th><th>kg per set</th><th>RIR</th><th>km</th><th>Splits</th><th class="n">Reps</th><th class="n">Volume kg</th><th>Note</th><th></th></tr></thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-food" hidden>
+    <div class="card" id="food"></div>
+    <div class="card" id="foodDays"></div>
+    <details class="card" id="foodLib"></details>
+  </section>
+
+  <section id="tab-graph" hidden>
+    <div class="card" id="ovCard">
+      <div class="ovhead">
+        <button id="ovPrev" aria-label="Previous week">‹</button>
+        <span id="ovMode" class="modesw" aria-label="Show weeks or cycles"></span>
+        <h2><span id="ovTitle">This week</span> <span id="ovRange" class="muted small"></span></h2>
+        <button id="ovNext" aria-label="Next week">›</button>
+        <button id="ovNow" class="link">Now</button>
+        <span class="spacer"></span>
+        <select id="ovFilter" aria-label="Show"></select>
+        <span class="unitsw" data-key="ov" hidden></span>
+        <select id="ovMetric" aria-label="Measure"><option value="sets">Sets</option><option value="volume">Volume (kg)</option><option value="minutes">Minutes</option></select>
+      </div>
+      <div class="chart ovchart"><canvas id="cOv"></canvas></div>
+      <div id="ovEmpty" class="empty" hidden></div>
+      <div id="ovDays" class="ovdays"></div>
+    </div>
+    <div class="card full"><div class="ghead"><h2>Body</h2><span class="spacer"></span><span class="unitsw" data-key="body"></span>
+      <select id="bRange" aria-label="Range for body, sleep and water"><option value="30" selected>Last month</option><option value="90">Last 3 months</option><option value="365">Last year</option><option value="0">All time</option></select></div>
+      <div class="chart"><canvas id="cBody"></canvas></div>
+      <div id="bodyEmpty" class="empty" hidden>No weigh-ins in this range.</div><div id="bodyNote" class="muted small"></div></div>
+    <div class="card full" id="compCard" hidden><h2>Body composition <span class="muted small">· each scan: lean + fat = weight (kg | lb as in Body)</span></h2><div class="chart small"><canvas id="cComp"></canvas></div></div>
+    <div class="card"><h2>Sleep <span id="cSleepAvg" class="muted small"></span></h2><div class="chart small"><canvas id="cSleep"></canvas></div></div>
+    <div class="card"><h2>Water <span id="cWaterAvg" class="muted small"></span></h2><div class="chart small"><canvas id="cWater"></canvas></div></div>
+    <h2 class="sechead">Exercises</h2>
+    <div class="toolbar">
+      <select id="gEx"></select>
+      <select id="gRange">
+        <option value="30">Last 30 days</option>
+        <option value="90" selected>Last 90 days</option>
+        <option value="365">Last year</option>
+        <option value="0">All time</option>
+      </select>
+    </div>
+    <div class="card" id="wCard"><div class="ghead"><h2>Weight <span class="muted small">· heaviest set per session and volume (weight × reps)</span></h2><span class="spacer"></span><span class="unitsw" data-key="ex"></span></div><div class="chart"><canvas id="cWeight"></canvas></div></div>
+    <div class="card"><h2>Reps per week vs plan target</h2><div class="chart"><canvas id="cWeek"></canvas></div></div>
+    <div class="card"><h2>Reps per day</h2><div class="chart"><canvas id="cDay"></canvas></div></div>
+  </section>
+
+  <section id="tab-scans" hidden>
+    <div class="card" id="scans"></div>
+  </section>
+
+  <section id="tab-plan" hidden>
+    <div class="toolbar">
+      <select id="planPick"></select>
+      <button id="newPlan">New plan</button>
+      <span class="spacer"></span>
+    </div>
+    <div class="card" id="planEditor"></div>
+    <div class="card">
+      <h2>Progress, week by week <span class="muted small">(active plan)</span></h2>
+      <div class="sheet"><table id="progTable"><thead><tr><th class="n">Week</th><th>Dates</th><th>Exercise</th><th class="n">Target</th><th class="n">Done</th><th>%</th><th class="n">Sessions</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</main>
+<datalist id="exlist"></datalist>
+<dialog id="dialog"></dialog>
+<div id="toast" hidden></div>
+</body>
+</html>

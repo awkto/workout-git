@@ -1,0 +1,29 @@
+[
+  {
+    "id": 1,
+    "name": "Starter: full body, twice a week",
+    "start": "2026-01-05",
+    "ends": null,
+    "active": true,
+    "schedule": "rotation",
+    "weeks": "cycles",
+    "first_week": 1,
+    "notes": "A simple beginner plan to edit or replace. Two workouts that alternate, about 45 minutes each. Pick a weight you could lift 2-3 more times at the end of each set (RIR 2-3). When every set reaches the top of the rep range, add the smallest weight step. Stop if something hurts sharply.",
+    "days": [
+      { "name": "Full Body A", "weekday": null, "rest_after": 2, "optional": false, "items": [
+        { "exercise": "Leg Press", "sets": 3, "rep_lo": 8, "rep_hi": 12, "unit": "reps", "rest": 120 },
+        { "exercise": "Chest Press", "sets": 3, "rep_lo": 8, "rep_hi": 12, "unit": "reps", "rest": 90 },
+        { "exercise": "Seated Low Row", "sets": 3, "rep_lo": 8, "rep_hi": 12, "unit": "reps", "rest": 90 },
+        { "exercise": "Plank", "sets": 2, "rep_lo": 20, "rep_hi": 40, "unit": "sec", "rest": 60 }
+      ] },
+      { "name": "Full Body B", "weekday": null, "rest_after": 2, "optional": false, "items": [
+        { "exercise": "Romanian Deadlift", "sets": 3, "rep_lo": 8, "rep_hi": 12, "unit": "reps", "rest": 120 },
+        { "exercise": "Lat Pulldown", "sets": 3, "rep_lo": 8, "rep_hi": 12, "unit": "reps", "rest": 90 },
+        { "exercise": "Seated Shoulder Press", "sets": 2, "rep_lo": 8, "rep_hi": 12, "unit": "reps", "rest": 90 },
+        { "exercise": "Dead Bug", "sets": 2, "rep_lo": 8, "rep_hi": 12, "unit": "reps", "rest": 60 }
+      ] }
+    ],
+    "blocks": [],
+    "phases": []
+  }
+]

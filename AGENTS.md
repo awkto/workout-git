@@ -1,0 +1,72 @@
+# Guide for AI assistants
+
+This is a workout tracker: a static web app in `docs/` and data as JSON files. The person you are
+helping may not be technical. Do the git work for them, and explain in plain words.
+
+## Where the data is
+
+`docs/config.js` says which repo holds the data (`repo`, `branch`, `dir`). If `repo` is empty, it was
+entered in the app: ask for it, it is usually `<owner>/workout-data`. If it is this repo, the data is
+in `data/`. **Never put data or tokens in a public repo.**
+
+## Data files
+
+One JSON file per kind, in the data folder. A file that does not exist counts as empty. Lists hold
+one record per line; keep it that way so changes stay readable. Weights are kg, distances km, dates
+`YYYY-MM-DD`.
+
+**entries.json**: one exercise done on one day. Lists have one value per set.
+```json
+{"id":1,"day":"2026-01-05","session":"Full Body A","exercise":"Leg Press","reps":[12,12,10],"weights":[40,40,40],"rir":[3,2,2],"rest":[120,120,null],"note":"","created":"2026-01-05T18:30:00+10:00"}
+{"id":2,"day":"2026-01-05","session":"Full Body A","exercise":"Treadmill Run","reps":[1500],"dist":[4],"hr_avg":[140],"hr_max":[160],"splits":[{"step":1,"spd":[9,9.5,10,10]}],"note":"","created":"2026-01-05T19:00:00+10:00"}
+```
+- `session` is the workout's name, exactly as in the plan. That is how a workout counts as done.
+- `rir` = reps in reserve: how many more reps were possible. `rest` = seconds after each set.
+- Timed exercises (planks) keep **seconds** in `reps`. Runs have `dist` (km) and seconds in `reps`.
+- Each run is its own entry. Leave out lists that were not recorded. Dumbbell weights are per hand.
+- Reuse an exercise's existing name; a new spelling starts a new history.
+
+**sessions.json**: a finished workout: `{"id":1,"day":"…","name":"Full Body A","minutes":50,"note":"…"}`,
+optionally `started` and `finished` (ISO times). `minutes` is training time without long breaks.
+
+**plans.json**: see `docs/starter-plan.json` for the shape. Exactly one plan has `"active": true`.
+- `schedule`: `rotation` (workouts follow each other, `rest_after` rest days) or `weekdays`
+  (`weekday` 0 = Monday).
+- `weeks`: `calendar`, or `cycles` (a cycle ends when every non-optional workout is done once).
+- Items: `sets`, `rep_lo`–`rep_hi`, `unit` (`reps`, `sec`, `min`, `km`), `rest` in seconds.
+- `blocks`: stages by week or cycle: `from_week`, `to_week` (null = open), `max_sets`, `rir`, `notes`.
+- To replace a plan part-way, add a new one with `first_week` set to the week or cycle it starts at,
+  and set `active: false` and `ends` on the old one. That keeps the old one as a record.
+
+**body.json**: one record per day: `day` and any of `weight`, `waist`, `body_fat`, `fat_mass`,
+`lean_mass`, `muscle`, `visceral`, `sleep` (hours), `water` (litres), `note`.
+**scans.json**: body scans: `day`, `time`, `source`, `metrics`, `note` (metric names: `SCAN_METRICS` in `docs/engine.js`).
+**foods.json** / **food_log.json**: foods with nutrition per serving, and servings eaten per day
+(`name` must match a food). **settings.json**: `{"protein_per_kg":1.6}`.
+
+## Rules for editing data
+
+1. Get the newest version first (`git pull`): the phone saves to the same files.
+2. New records need an `id` that is not used in that file: highest existing id + 1.
+3. Record what the person said. Don't guess missing numbers: leave them out, or ask.
+4. Don't change the plan unless they ask for it. Suggest first.
+5. Check before saving: `node scripts/check-data.js <data folder>`.
+6. Commit with a short message such as `data: Leg Press 2026-01-05`. Never force-push.
+
+The app picks up your commit the next time it opens or syncs.
+
+## Making a workout plan
+
+Ask about goals, experience, days per week, time per session, equipment, and injuries or health
+conditions. Keep beginners at 2 to 3 full-body days. Point out that pain, pregnancy, recent birth or
+a health condition is a reason to check with a doctor first.
+
+## Changing the app
+
+- Plain JavaScript, no build step. Run `npm test`, and look at the page in a phone-sized window.
+- `docs/engine.js` has the rules and totals and must stay free of network and page code.
+  `docs/store.js` saves to GitHub. The other files draw the screens.
+- A new file that the page needs must also be added to `FILES` in `docs/sw.js`, or it won't work offline.
+- Put this copy's settings in `docs/config.js` so template updates merge cleanly.
+- Updates: on GitHub use *Sync fork*, or `git remote add template https://github.com/awkto/workout-git`
+  and `git pull template main`.
