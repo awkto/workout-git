@@ -67,6 +67,8 @@ a health condition is a reason to check with a doctor first.
 - `docs/engine.js` has the rules and totals and must stay free of network and page code.
   `docs/store.js` saves to GitHub. The other files draw the screens.
 - A new file that the page needs must also be added to `FILES` in `docs/sw.js`, or it won't work offline.
+- If the repo has a `gh-pages` branch, the page is served from it: run `scripts/publish.sh` after pushing
+  app changes. Otherwise a push to `main` publishes by itself. Data changes never need publishing.
 - Put this copy's settings in `docs/config.js` so template updates merge cleanly.
 - Updates: on GitHub use *Sync fork*, or `git remote add template https://github.com/awkto/workout-git`
   and `git pull --no-rebase template main`.
