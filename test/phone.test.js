@@ -92,3 +92,17 @@ test('data saved by an older version of the app still opens', async () => {
   const a = phone(); a.store.set('mode', 'local'); a.store.set('base', { head: null, shas: {}, db: { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], settings: {} } });
   assert.equal((await a.get()).plan, null);
 });
+test('calendar: goal, dates and skips reach GitHub and other phones; an assistant can move a session', async () => {
+  const gh = fake(), a = phone(); net(gh); await a.connect(conn); let r = await a.get(); const p = r.plan, [A, B] = p.days.map(d => d.name); assert.deepEqual([r.schedule, r.past_cycles], [[], []]);
+  await a.http('PUT', '/api/app/goal', { plan_id: p.id, goal: '1/week', fixed_days: false, weekdays: {} }); await a.http('PUT', '/api/app/schedule', { plan_id: p.id, cycle: 1, workout: A, date: '2099-01-05', skip: false }); await a.http('PUT', '/api/app/schedule', { plan_id: p.id, cycle: 2, workout: B, date: null, skip: true });
+  r = await a.get(); assert.equal(r.plan.goal, '1/week'); assert.equal(json(gh, 'plans')[0].goal, '1/week'); assert.deepEqual(json(gh, 'schedule').map(x => [x.cycle, x.workout, x.date, x.skip]), [[1, A, '2099-01-05', undefined], [2, B, undefined, true]]);
+  assert.match(gh.read('data/plan.md'), /Goal: 1 cycle per week[^]*Mon 05 Jan \| Full Body A \| 1 \| date set by the owner/); assert.match(gh.read('data/feed.md'), /Next workout: \*\*Full Body A\*\* \(cycle 1\), date set/);
+  const b = phone(); await b.connect(conn); assert.equal((await b.get()).schedule.length, 2);
+  gh.edit('data/schedule.json', JSON.stringify([{ cycle: 1, workout: A, date: '2099-01-07' }])); r = await a.get(); assert.deepEqual(r.schedule, [{ cycle: 1, workout: A, date: '2099-01-07', skip: false }]);
+  await a.http('PUT', '/api/app/schedule', { plan_id: p.id, cycle: 1, workout: A, date: null, skip: false }); assert.deepEqual((await a.get()).schedule, []); assert.deepEqual(json(gh, 'schedule'), []);
+});
+test('dates set while trying it out follow the plan to GitHub', async () => {
+  const gh = fake({ empty: true }), a = phone(); net(gh); await a.store.tryLocally(); const p = (await a.get()).plan;
+  await a.http('PUT', '/api/app/goal', { plan_id: p.id, goal: '1/week' }); await a.http('PUT', '/api/app/schedule', { plan_id: p.id, cycle: 1, workout: p.days[1].name, skip: true });
+  await a.connect(conn); const r = await a.get(); assert.equal(r.plan.goal, '1/week'); assert.equal(r.schedule.length, 1); assert.equal(json(gh, 'schedule')[0].plan_id, r.plan.id);
+});

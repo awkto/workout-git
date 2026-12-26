@@ -32,13 +32,9 @@ const Readable = (() => {
     for (const x of by.diary.get(d) || []) out.push(`Diary${x.time ? ' ' + x.time : ''} (${x.author}, #${x.id}): ${line(x.text)}`, '');
     return out;
   }
-  function next(plan, entries, today) {
-    const seq = (plan?.days || []).filter(d => !d.optional), at = n => seq.findIndex(d => d.name.toLowerCase() === String(n || '').toLowerCase());
-    if (!seq.length || plan.schedule !== 'rotation') return '';
-    const last = entries.find(e => at(e.session) >= 0);
-    if (!last) return `**${seq[0].name}**`;
-    const i = at(last.session), d = E.addDays(last.day, 1 + (seq[i].rest_after || 0));
-    return `**${seq[(i + 1) % seq.length].name}**, planned from ${F.dshort(d > today ? d : today)} (last done: ${seq[i].name}, ${last.day})`;
+  function next(st) {
+    const c = st.summary.coming[0], last = st.entries.find(e => e.session);
+    return c ? `**${c.workout}** (cycle ${c.cycle}), ${c.set ? 'date set by the owner:' : 'about'} ${F.dshort(c.date)}${last ? ` (last done: ${last.session}, ${last.day})` : ''}` : '';
   }
 
   /* {path: text} for everything in the log; st = Engine.state() */
@@ -72,7 +68,7 @@ const Readable = (() => {
       ...[...months].reverse().map(([m, ds]) => `| ${m} | ${ds.filter(d => by.entries.has(d)).length} | ${E.round(ds.flatMap(d => by.entries.get(d) || []).reduce((a, e) => a + (e.km || 0), 0), 1)} | ${ds.reduce((a, d) => a + (by.diary.get(d)?.length || 0), 0)} | log/${m.slice(0, 4)}/${m}.md |`), '',
       '## Workouts, last 6 dates', '', ...[...recent].map(([n, es]) => `- ${n}: ${[...new Set(es.map(e => e.day))].slice(0, 6).join(', ')}`), '',
       '## Exercises', '', 'One file per exercise and year: `progress/<year>/<file>.md`.', '', '| Exercise | File | Years | Days | Last |', '|---|---|---|---|---|', ...index, ''].join('\n');
-    const n = next(st.plans.find(p => p.active), st.entries, today), w = st.body.find(b => b.weight != null), week = Array.from({ length: 7 }, (_, i) => E.addDays(today, -i)).filter(d => days.includes(d));
+    const n = next(st), w = st.body.find(b => b.weight != null), week = Array.from({ length: 7 }, (_, i) => E.addDays(today, -i)).filter(d => days.includes(d));
     out['feed.md'] = ['# Now', '', `As of ${F.dshort(today)} ${today.slice(0, 4)}. ${NOTE} ${UNITS}`, '', 'Older or more: `INDEX.md` lists everything.', '',
       ...(n ? [`Next workout: ${n}. Details in \`plan.md\`.`, ''] : []), ...pick('Workouts, '),
       ...(w ? [`Latest weigh-in ${w.day}: ${E.g(w.weight)} kg${w.body_fat != null ? `, ${w.body_fat.toFixed(1)}% fat` : ''}.`, ''] : []),

@@ -6,6 +6,8 @@ assistant can read and edit the same files.
 
 - Workout mode: your plan for the day, weight, reps and effort per set, rest timer
 - Plans with rotating or weekday workouts, counted in weeks or cycles
+- A calendar of what you did and what comes next: move a session by dragging it, or skip it. Set a goal such as one round of
+  all workouts a week, and later sessions shift along when you are late
 - Runs, body weight, sleep, food and protein, body scans, graphs
 - Works without reception: changes wait on the phone and are sent later
 - "Copy for AI" copies the whole log as text for any chat assistant

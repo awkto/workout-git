@@ -48,16 +48,7 @@ function projectPlan(until) {
   const doneToday = S.entries.some(e => e.day === today && e.session);
   if (plan.schedule === 'rotation') {
     const seq = plan.days.filter(g => !g.optional); if (!seq.length) return out;
-    const idx = name => seq.findIndex(g => lc(g.name) === lc(name));
-    const last = S.entries.find(e => e.day <= today && idx(e.session) >= 0);   // newest first
-    let li = last ? idx(last.session) : -1, lastDay = last?.day ?? null;
-    for (let d = today; d <= until; d = iso(addDays(parseISO(d), 1))) {
-      if (d === today && doneToday) continue;
-      const rest = li >= 0 ? seq[li].rest_after || 0 : 0;
-      if (lastDay && d !== lastDay && dayGap(lastDay, d) - 1 < rest) continue;
-      if (lastDay === d) continue;
-      li = (li + 1) % seq.length; lastDay = d; out[d] = seq[li];
-    }
+    for (const c of S.summary.coming || []) if (c.date <= until) out[c.date] = seq.find(g => lc(g.name) === lc(c.workout));
   } else {
     for (let d = today; d <= until; d = iso(addDays(parseISO(d), 1))) {
       if (d === today && doneToday) continue;

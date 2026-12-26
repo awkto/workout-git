@@ -55,10 +55,16 @@ const Feed = (() => {
         if (s.block) out.push(`Current block: **${s.block.name}**.`, '');
       }
       const rot = plan.schedule === 'rotation';
-      if (rot && plan.days.length) out.push('**Schedule: rotation** (not tied to weekdays). Workouts follow each other in this order, then repeat; the next one is whatever follows the last workout done: '
-        + plan.days.filter(d => !d.optional).flatMap(d => [d.name, ...Array(d.rest_after).fill('rest')]).join(' → ') + '. Optional workouts are extras, done any day.', '');
+      if (rot && plan.days.length) {
+        const seq = plan.days.filter(d => !d.optional), len = E.cycleLen(plan.goal), [n, per] = plan.goal.split('/');
+        out.push('**Schedule: rotation.** Workouts follow each other in this order, then repeat: ' + seq.flatMap(d => [d.name, ...Array(plan.goal ? 0 : d.rest_after).fill('rest')]).join(' → ')
+          + '. The next one is the first that is still open in the cycle, so one that was jumped over comes back unless it is skipped. Optional workouts are extras, done any day.', '');
+        if (plan.goal) out.push(`**Goal: ${n} cycle${n === '1' ? '' : 's'} per ${per}**, ${E.hasDays(plan) ? 'each workout on its own weekday' : 'on any days'}. Rest days follow from the goal (${len - seq.length} in every ${len} days). `
+          + 'It is a goal, not a deadline: a late session moves everything after it, and progress is counted in cycles.', '');
+      }
+      if (s.coming.length) out.push('### Coming sessions', '', '| Date | Workout | Cycle | |', rule(4), ...s.coming.slice(0, 8).map(c => `| ${dshort(c.date)} | ${cell(c.workout)} | ${c.cycle} | ${c.set ? 'date set by the owner' : 'expected'} |`), '');
       for (const d of plan.days) {
-        const when = rot ? (d.optional ? 'optional extra' : `rest ${d.rest_after} day(s) after`) : d.weekday !== null ? WD[d.weekday] : 'any day';
+        const when = rot ? (d.optional ? 'optional extra' : plan.goal ? 'in the rotation' : `rest ${d.rest_after} day(s) after`) : d.weekday !== null ? WD[d.weekday] : 'any day';
         out.push(`### ${d.name} (${when}${d.optional && !rot ? ', optional' : ''})`, '', '| Exercise | Sets | Reps | Rest |', rule(4));
         for (const i of d.items) out.push(`| ${i.exercise} | ${i.sets} | ${i.rep_lo === i.rep_hi ? i.rep_lo : `${i.rep_lo}–${i.rep_hi}`}${i.unit === 'reps' ? '' : ' ' + i.unit} | ${i.rest} s |`);
         out.push('');

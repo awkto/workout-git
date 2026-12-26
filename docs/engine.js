@@ -6,7 +6,7 @@ const Engine = (() => {
   class Bad extends Error { constructor(m) { super(m); this.status = 400; } }
   class Missing extends Error { constructor(m = 'not found') { super(m); this.status = 404; } }
 
-  const TABLES = ['entries', 'plans', 'sessions', 'body', 'scans', 'foods', 'food_log', 'diary', 'settings', 'app'];
+  const TABLES = ['entries', 'plans', 'sessions', 'body', 'scans', 'foods', 'food_log', 'diary', 'schedule', 'settings', 'app'];
   const OBJECTS = ['settings', 'app'];   // one object instead of a list. app: the phone app's own settings
   const SCHEDULES = ['weekdays', 'rotation'], WEEK_MODES = ['calendar', 'cycles'], UNITS = ['reps', 'sec', 'min', 'km'];
   // per-set lists besides reps/weights/rir: [label, whole number?, max]
@@ -188,7 +188,7 @@ const Engine = (() => {
   }
 
   /* ---------- the db ---------- */
-  function emptyDb() { return { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], diary: [], settings: {}, app: {} }; }
+  function emptyDb() { return { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], diary: [], schedule: [], settings: {}, app: {} }; }
   const clone = x => JSON.parse(JSON.stringify(x));
 
   // Files may be edited by hand or by an assistant: fill in ids that are missing or used twice.
@@ -292,10 +292,36 @@ const Engine = (() => {
     }));
     const old = id != null ? db.plans.find(p => p.id === id) : null;
     if (id != null && !old) throw new Missing();
-    const rec = { id: old ? old.id : ctx.id, name, start, ends, active: !!body.active, schedule, weeks, first_week, notes, days, blocks, phases };
+    // not mentioned: stays as it is, so an older page or an assistant can't lose it by accident
+    const goal = String((has(body, 'goal') ? body.goal : old?.goal) || ''), fixed_days = !!(has(body, 'fixed_days') ? body.fixed_days : old?.fixed_days);
+    const m = goal.match(/^([1-9]\d?)\/(week|month)$/);
+    if (goal && (!m || m[1] * days.filter(d => !d.optional).length > (m[2] === 'week' ? 7 : 30))) throw new Bad('goal must be like 1/week or 3/month (cycles), with at most one session a day');
+    const rec = { id: old ? old.id : ctx.id, name, start, ends, active: !!body.active, schedule, weeks, first_week, ...(goal ? { goal } : {}), ...(fixed_days ? { fixed_days } : {}), notes, days, blocks, phases };
     if (rec.active) for (const p of db.plans) p.active = false;
     if (old) db.plans[db.plans.indexOf(old)] = rec; else put(db.plans, rec);
     return { id: rec.id };
+  }
+
+  // a date or a skip for one workout of one cycle. Neither = back to the expected date (the record goes)
+  function saveSchedule(db, body, ctx) {
+    const plan = db.plans.find(p => blank(body.plan_id) ? p.active : p.id === +body.plan_id), d = planSeq(plan).find(d => lc(d.name) === lc(squash(body.workout, 60)));
+    if (!d) throw new Bad('workout must be a non-optional workout of the plan, by its exact name');
+    const cycle = int(body.cycle, 'cycle', 1, 10000), skip = !!body.skip, date = !skip && body.date ? parseDay(body.date) : null;
+    const rest = marksOf(db, plan).filter(m => m.cycle !== cycle || m.workout !== d.name), old = db.schedule.find(m => (m.plan_id ?? plan.id) === plan.id && m.cycle === cycle && lc(m.workout) === lc(d.name));
+    if (skip && rest.filter(m => m.cycle === cycle && m.skip).length + 1 >= planSeq(plan).length) throw new Bad("a cycle needs at least one workout that isn't skipped");
+    db.schedule = db.schedule.filter(m => (m.plan_id ?? plan.id) !== plan.id || m.cycle !== cycle || lc(m.workout) !== lc(d.name));
+    if (skip || date) db.schedule.push({ id: old?.id ?? ctx.id, plan_id: plan.id, cycle, workout: d.name, ...(skip ? { skip } : { date }) });
+    return { ok: true };
+  }
+  // the dates and skips of a plan. Written by hand they may be odd: what can't be right is left out
+  function marksOf(db, plan) {
+    const out = new Map(), seq = planSeq(plan);
+    for (const m of plan ? db.schedule : []) {
+      const d = seq.find(d => lc(d.name) === lc(m.workout)), key = m.cycle + '|' + d?.name, day = /^\d{4}-\d\d-\d\d$/.test(m.date || '') && toMs(m.date) === toMs(m.date);
+      if ((m.plan_id ?? (plan.active ? plan.id : null)) !== plan.id || !d || !Number.isInteger(m.cycle)) continue;
+      if (m.skip ? [...out.values()].filter(x => x.cycle === m.cycle && x.skip && x.workout !== d.name).length + 1 < seq.length : day) out.set(key, { cycle: m.cycle, workout: d.name, date: m.skip ? null : m.date, skip: !!m.skip });
+    }
+    return [...out.values()];
   }
 
   const bodyRow = r => ({ day: r.day, ...Object.fromEntries(Object.keys(BODY_FIELDS).map(k => [k, r[k] ?? null])), note: r.note || '' });
@@ -467,6 +493,7 @@ const Engine = (() => {
         if (f && db.food_log.some(l => lc(l.name) === lc(f.name))) throw new Bad('this food is in your log: remove it from those days first');
       }
       if (table === 'app_days') return dropAppDay(db, uidOk(key));
+      if (table === 'plans') db.schedule = db.schedule.filter(m => m.plan_id !== +key);
       if (table === 'diary') return drop(db.diary, r => diaryUid(r) === key);
       if (['entries', 'plans', 'sessions', 'foods', 'food_log'].includes(table)) return drop(db[table], r => r.id === +key);
       throw new Missing();
@@ -486,6 +513,13 @@ const Engine = (() => {
         if (!d) throw new Missing('that workout is no longer in the plan');
         d.items = body.items; return savePlan(db, plan, op, id);
       }
+      case 'PUT plan_goal': {   // how often: the goal, and the workouts' own weekdays; the rest of the plan stays as it is now
+        const plan = clone(getPlans(db).find(p => p.id === id) || null);
+        if (!plan) throw new Missing('that plan is gone');
+        for (const d of plan.days) if (has(body.weekdays || {}, d.name)) d.weekday = body.weekdays[d.name];
+        return savePlan(db, { ...plan, goal: body.goal, fixed_days: body.fixed_days }, op, id);
+      }
+      case 'PUT schedule': return saveSchedule(db, body, op);
       case 'PUT app_days': return saveAppDay(db, key, body, op);
       case 'PUT diary': return saveDiary(db, key, body, op);
       case 'PUT app': db.app = clone(body); return { ok: true };
@@ -515,7 +549,7 @@ const Engine = (() => {
   function getPlans(db) {
     return db.plans.map(p => ({
       id: p.id, name: p.name, start: p.start, active: !!p.active, notes: p.notes || '', schedule: p.schedule || 'weekdays', weeks: p.weeks || 'calendar',
-      first_week: p.first_week || 1, ends: p.ends || null, phases: (p.phases || []).map(x => ({ ...x, to_week: x.to_week ?? null })),
+      first_week: p.first_week || 1, ends: p.ends || null, goal: p.goal || '', fixed_days: !!p.fixed_days, phases: (p.phases || []).map(x => ({ ...x, to_week: x.to_week ?? null })),
       days: (p.days || []).map(d => ({ name: d.name, weekday: d.weekday ?? null, rest_after: d.rest_after || 0, optional: !!d.optional,
         items: (d.items || []).map(i => ({ ...i, rep_hi: i.rep_hi ?? i.rep_lo, unit: i.unit || 'reps', rest: i.rest ?? 90 })) })),
       blocks: (p.blocks || []).map(b => ({ name: b.name, from_week: b.from_week, to_week: b.to_week ?? null, max_sets: b.max_sets ?? null, rir: b.rir || '', notes: b.notes || '' })),
@@ -524,29 +558,82 @@ const Engine = (() => {
   const inWeeks = (x, w) => x.from_week <= w && (x.to_week === null || w <= x.to_week);
   const itemSets = (item, block) => block?.max_sets ? Math.min(item.sets, block.max_sets) : item.sets;
 
-  // Cycle N runs from the day after cycle N-1 ended until every required workout has been done once
-  function planCycles(plan, bySession, today) {
-    if (plan.start > today) return [];
-    const req = new Set(plan.days.filter(d => !d.optional).map(d => lc(d.name))), names = new Set(plan.days.map(d => lc(d.name)));
-    const byDay = new Map();
-    for (const { name, day, sets } of bySession.values()) if (names.has(name) && sets && plan.start <= day && day <= today) {
-      if (!byDay.has(day)) byDay.set(day, new Set());
-      byDay.get(day).add(name);
-    }
-    const out = [], o = plan.first_week || 1;
-    let first = plan.start, done = new Set();
-    for (const day of [...byDay.keys()].sort()) {
-      for (const n of byDay.get(day)) done.add(n);
-      if (req.size && [...req].every(n => done.has(n))) {
-        out.push({ n: out.length + o, first, last: day, closed: true });
-        first = addDays(day, 1); done = new Set();
-      }
-    }
-    if (first <= today) out.push({ n: out.length + o, first, last: today, closed: false });
+  /* ---------- cycles and the coming sessions ----------
+     A cycle ends when every required workout was done or skipped, in whatever order. Next is the first one still open.
+     Dates are only a guess, spread over the plan's goal ("1/week", "3/month"), else by its rest days. A date the owner set
+     holds as long as the order allows it. A session that is late moves to today and the rest shift behind it.
+     done = [[day, workout name]], marks = [{cycle, workout, date | skip}]. The phone app uses these too. */
+  const planSeq = plan => (plan?.days || []).filter(d => !d.optional), onDay = (d, wd) => addDays(d, (wd - weekdayMon(d) + 7) % 7);
+  const cycleLen = goal => { if (!goal) return 0; const [n, per] = goal.split('/'); return Math.floor((per === 'week' ? 7 : 30.4) / n + 0.5); };
+  // do the workouts have their own weekdays?
+  const hasDays = plan => (plan.schedule === 'weekdays' || !!plan.fixed_days && plan.goal === '1/week') && planSeq(plan).some(d => d.weekday != null);
+  function gaps(plan) {   // days from each workout to the next one
+    const rest = planSeq(plan).map(d => d.rest_after || 0);
+    if (!plan.goal) return rest.map(r => 1 + r);
+    const out = rest.map(() => 1);
+    for (let n = cycleLen(plan.goal) - out.length; n > 0; n--) { let b = 0; out.forEach((v, i) => { if (v < out[b] || v === out[b] && rest[i] > rest[b]) b = i; }); out[b]++; }
     return out;
   }
+  // [{n, first, last, by: {workout index: [days]}}]; the last one is still open (last = null)
+  function cycles(plan, done, marks = []) {
+    const names = planSeq(plan).map(d => lc(d.name)), skip = new Set(marks.filter(m => m.skip).map(m => m.cycle + '|' + lc(m.workout))), byDay = new Map(), out = [];
+    for (const [day, name] of done) { const i = names.indexOf(lc(name)); if (i >= 0 && day >= plan.start) byDay.set(day, (byDay.get(day) || new Set()).add(i)); }
+    let c = { n: plan.first_week || 1, first: plan.start, last: null, by: {} };
+    for (const day of [...byDay.keys()].sort()) {
+      for (const i of byDay.get(day)) (c.by[i] ||= []).push(day);
+      if (names.every((n, i) => c.by[i] || skip.has(c.n + '|' + n))) { out.push({ ...c, last: day }); c = { n: c.n + 1, first: addDays(day, 1), last: null, by: {} }; }
+    }
+    return [...out, c];
+  }
+  // [{cycle, i, workout, date, set, late}] from today to the day until (at least the next one). trained = already trained today
+  function coming(plan, done, marks, today, until, trained = false) {
+    const seq = planSeq(plan), n = seq.length;
+    if (!n) return [];
+    const names = seq.map(d => lc(d.name)), g = gaps(plan), fx = hasDays(plan), wd = seq.map(d => d.weekday ?? null), cur = cycles(plan, done, marks).at(-1);
+    const at = new Map(marks.map(m => [m.cycle + '|' + lc(m.workout), m])), many = Math.max(1, Math.floor(dayDiff(today, until) / Math.max(n, cycleLen(plan.goal))) + 2), q = [];
+    for (let c = cur.n; c < cur.n + many; c++) for (let i = 0; i < n; i++) {
+      const m = at.get(c + '|' + names[i]) || {};
+      if (!(c === cur.n && cur.by[i]) && !m.skip) q.push({ cycle: c, i, workout: seq[i].name, pin: m.date || null });
+    }
+    const last = done.map(([day, name]) => [day, names.indexOf(lc(name))]).filter(x => x[1] >= 0).sort((a, b) => cmp(a[0], b[0]) || a[1] - b[1]).at(-1);
+    const from = trained ? addDays(today, 1) : today, free = plan.start > from ? plan.start : from, top = Math.max(-1, ...Object.keys(cur.by).map(Number));
+    let [d, prev] = last || [addDays(free, -1), n - 1], gap = last ? g[prev] : 1;
+    // t runs along the planned weekdays: a session done a day late still counts for its own weekday
+    let t = fx && last && wd[prev] !== null ? onDay(addDays(d, -3), wd[prev]) : d;
+    q.forEach((x, k) => {
+      const after = addDays(d, 1), lo = k || after > free ? after : free;
+      x.late = x.cycle === cur.n && x.i < top;   // jumped over earlier, still to do
+      if (x.i !== (prev + 1) % n) gap = Math.max(2, gap);   // out of order: at least one rest day
+      prev = x.i;
+      const j = fx && !x.late ? q.findIndex((y, j) => j >= k && wd[y.i] !== null) : -1;
+      let e;
+      if (j < 0) e = addDays(d, gap);
+      else { const goal = onDay(addDays(t, j - k + 1), wd[q[j].i]); e = t = j === k ? goal : addDays(t, Math.max(1, Math.floor(dayDiff(t, goal) / (j - k + 1) + 0.5))); }
+      x.set = !!x.pin && x.pin >= lo;
+      if (x.set) e = x.pin;
+      else {
+        q.forEach((y, j) => { if (j > k && y.pin) { const z = addDays(y.pin, k - j); if (z < e) e = z; } });
+        if (e < lo) e = lo;
+      }
+      x.date = d = e; gap = g[x.i];
+    });
+    return q.filter((x, k) => !k || x.date <= until).map(({ pin, ...x }) => x);
+  }
+  function planCycles(plan, bySession, today, marks = []) {
+    if (plan.start > today) return [];
+    const done = [...bySession.values()].filter(x => x.sets && x.day <= today).map(x => [x.day, x.name]);
+    return cycles(plan, done, marks).filter(c => c.first <= today).map(c => ({ n: c.n, first: c.first, last: c.last || today, closed: !!c.last }));
+  }
+  function nextSessions(plan, entries, marks, today, days = 42) {
+    const done = entries.filter(e => e.session && e.day <= today).map(e => [e.day, e.session]), names = new Set(plan.days.map(d => lc(d.name)));
+    return coming(plan, done, marks, today, addDays(today, days), done.some(([d, n]) => d === today && names.has(lc(n))));
+  }
+  // cycles of earlier plans, so the calendar can show the whole count
+  const pastCycles = (entries, plans, today) => plans.filter(p => !p.active && p.ends && p.weeks === 'cycles')
+    .flatMap(p => cycles(p, entries.filter(e => e.session && e.day <= (p.ends < today ? p.ends : today)).map(e => [e.day, e.session])).filter(c => c.last).map(c => ({ n: c.n, start: c.first, end: c.last })))
+    .sort((a, b) => cmp(a.start, b.start));
 
-  function summary(entries, plans, today) {
+  function summary(entries, plans, today, marks = []) {
     const daily = new Map(), names = new Map();   // exercise -> day -> total
     for (const e of entries) {
       const k = lc(e.exercise);
@@ -582,7 +669,7 @@ const Engine = (() => {
         if (!bySession.has(k)) bySession.set(k, { name: lc(e.session), day: e.day, sets: 0 });
         bySession.get(k).sets += e.sets;
       }
-      const inCycles = planCycles(plan, bySession, today);
+      const inCycles = planCycles(plan, bySession, today, marks);
       const periods = cycles ? inCycles : Array.from({ length: Math.max(0, curWeek - o + 1) }, (_, i) => ({ n: i + o, first: addDays(startMon, 7 * i), last: addDays(startMon, 7 * i + 6), closed: false }));
       if (cycles) curWeek = periods.length ? periods.at(-1).n : 0;
       cycleList = inCycles.map(c => ({ cycle: c.n, start: c.first, end: c.last, closed: c.closed }));
@@ -619,7 +706,7 @@ const Engine = (() => {
         best_day: best[1], best_day_date: best[0], best_set: Math.max(...mine.flatMap(e => e.reps)),
         top_weight: heavy?.[0] ?? null, top_weight_reps: heavy?.[1] ?? null, top_weight_date: heavy?.[2] ?? null, first: sorted[0], last: sorted.at(-1) };
     });
-    return { today, plan_id: plan?.id ?? null, plan_week: curWeek, period: cycles ? 'cycle' : 'week', week_start: weekDays[0], weeks, current, unplanned, stats, group_weeks, groups, block, cycles: cycleList };
+    return { today, plan_id: plan?.id ?? null, plan_week: curWeek, period: cycles ? 'cycle' : 'week', week_start: weekDays[0], weeks, current, unplanned, stats, group_weeks, groups, block, cycles: cycleList, coming: plan ? nextSessions(plan, entries, marks, today) : [] };
   }
 
   function getSettings(db) {
@@ -634,13 +721,13 @@ const Engine = (() => {
       scan_metrics: SCAN_METRICS.map(({ hi, ...m }) => m), foods, food_log: [...db.food_log].sort((a, b) => cmp(b.day, a.day) || a.id - b.id), settings,
       diary: db.diary.map(r => ({ id: r.id, uid: diaryUid(r), day: r.day, time: r.time || '', author: r.author || 'me', text: r.text || '', tags: [...new Set([...(r.text || '').matchAll(/(?:^|[^\w&])#(\w[\w-]*)/g)].map(m => m[1].toLowerCase()))] })).sort((a, b) => cmp(b.day, a.day) || cmp(b.time, a.time) || b.id - a.id),
       protein_target: { per_kg: settings.protein_per_kg, kg, grams: round(settings.protein_per_kg * (kg || FALLBACK_KG)) },
-      summary: summary(entries, plans, today),
+      schedule: marksOf(db, plans.find(p => p.active)), summary: summary(entries, plans, today, marksOf(db, plans.find(p => p.active))),
     });
   }
 
   // like printf %g: up to 6 significant digits, no trailing zeros
   function g(x, digits = 6) { return String(Number(Number(x).toPrecision(digits))); }
 
-  return { apply, state, handRule, diaryUid, getPlans, emptyDb, normalise, serialise, clone, round, g, addDays, monday, TABLES, SCAN_METRICS, BODY_FIELDS, NUTRIENTS, FALLBACK_KG, Bad, Missing };
+  return { apply, state, cycles, coming, cycleLen, hasDays, pastCycles, handRule, diaryUid, getPlans, emptyDb, normalise, serialise, clone, round, g, addDays, monday, TABLES, SCAN_METRICS, BODY_FIELDS, NUTRIENTS, FALLBACK_KG, Bad, Missing };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

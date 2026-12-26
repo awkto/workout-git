@@ -63,12 +63,12 @@ function rotationState(plan, day) {
   const isSeq = name => seq.findIndex(g => lc(g.name) === lc(name));
   const startedToday = S.entries.find(e => e.day === day && e.session && plan.days.some(g => lc(g.name) === lc(e.session)));
   if (startedToday) return { kind: 'today', group: plan.days.find(g => lc(g.name) === lc(startedToday.session)) };
-  const last = S.entries.find(e => e.day < day && isSeq(e.session) >= 0);   // entries are newest first
-  if (!last) return { kind: 'next', group: seq[0] };
-  const li = isSeq(last.session), next = seq[(li + 1) % seq.length];
-  const gap = Math.round((parseISO(day) - parseISO(last.day)) / 864e5) - 1;   // full days since the last workout
-  const rest = seq[li].rest_after || 0;
-  return gap < rest ? { kind: 'rest', group: next, after: seq[li], left: rest - gap } : { kind: 'next', group: next };
+  // the server works out what comes next: the first workout still open in the cycle, dated by the goal or the rest days
+  const c = (S.summary.coming || [])[0];
+  if (!c) return { kind: 'next', group: seq[0] };
+  const last = S.entries.find(e => e.day < day && isSeq(e.session) >= 0), left = Math.round((parseISO(c.date) - parseISO(day)) / 864e5);
+  const group = seq[isSeq(c.workout)] || seq[0];
+  return left > 0 ? { kind: 'rest', group, after: last ? seq[isSeq(last.session)] : group, left } : { kind: 'next', group };
 }
 
 function scheduledGroup(plan, day) {
@@ -150,7 +150,7 @@ function landingHTML(plan, x) {
   const rot = plan?.schedule === 'rotation' ? rotationState(plan, day) : null;
   const sched = rot ? (rot.kind === 'rest' ? null : rot.group) : started ? scheduledGroup(plan, day) : null;
   const dayLabel = g => rot || plan?.schedule === 'rotation'
-    ? (g.optional ? 'optional extra' : `day ${(plan.days.filter(d => !d.optional).indexOf(g)) + 1}${g.rest_after ? ` · then ${g.rest_after} rest day${g.rest_after > 1 ? 's' : ''}` : ''}`)
+    ? (g.optional ? 'optional extra' : `day ${(plan.days.filter(d => !d.optional).indexOf(g)) + 1}${g.rest_after && !plan.goal ? ` · then ${g.rest_after} rest day${g.rest_after > 1 ? 's' : ''}` : ''}`)
     : (g.weekday != null ? WD[g.weekday] : 'any day') + (g.optional ? ' · optional' : '');
   const doneToday = new Set(S.entries.filter(e => e.day === day && e.session).map(e => lc(e.session)));
   const weekDone = Object.fromEntries((s.groups || []).map(g => [g.name, g.done_on.length > 0]));
@@ -703,6 +703,10 @@ function groupsEditorHTML(p) {
       <option value="rotation" ${p.schedule === 'rotation' ? 'selected' : ''}>Rotation: workouts in order (Day 1, Day 2, rest, Day 3…), any weekday</option>
       <option value="weekdays" ${p.schedule !== 'rotation' ? 'selected' : ''}>Fixed weekdays: each workout on its own day of the week</option>
     </select>
+    <div class="restfield"><h3>Goal</h3>
+    <select name="goal">${[['', 'No goal: use the rest days below'], ...[1, 2, 3, 4, 5, 6, 7].map(n => [`${n}/week`, `${n} cycle${n > 1 ? 's' : ''} per week`]), ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => [`${n}/month`, `${n} cycle${n > 1 ? 's' : ''} per month`])]
+      .map(([v, t]) => `<option value="${v}" ${(p.goal || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <div class="hint">With a goal, the rest days are spread evenly by themselves. A session late moves everything after it. Dates can be moved in the phone app's calendar.</div></div>
     <h3>Count progress in</h3>
     <select name="weeks">
       <option value="cycles" ${p.weeks === 'cycles' ? 'selected' : ''}>Cycles: a cycle ends when every workout is done once, however many days it takes</option>

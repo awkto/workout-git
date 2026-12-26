@@ -60,7 +60,7 @@ const fmtWeeks = p => p.to_week == null ? `${p.from_week}+` : p.from_week === p.
 
 let S = { entries: [], plans: [], sessions: [], foods: [], food_log: [], summary: null };
 let tab = localGet('tab') || 'today';
-let editPlanId = null;
+let editPlanId = null, newByDefault = false;   // newByDefault: an empty new plan is shown only because there was none yet
 const charts = {};
 
 // one namespace per copy of the app: pages of the same github.io account share localStorage
@@ -385,7 +385,7 @@ function phaseRow(p = {}) {
 
 function renderPlan() {
   const pick = $('#planPick');
-  if (editPlanId !== 'new' && !S.plans.some(p => p.id === editPlanId)) editPlanId = (activePlan() || S.plans[0])?.id ?? 'new';
+  if ((editPlanId !== 'new' || newByDefault) && !S.plans.some(p => p.id === editPlanId)) { editPlanId = (activePlan() || S.plans[0])?.id ?? 'new'; newByDefault = !S.plans.length; }
   pick.innerHTML = S.plans.map(p => `<option value="${p.id}">${esc(p.name)}${p.active ? ' (active)' : ''}</option>`).join('')
     + (editPlanId === 'new' ? '<option value="new">New plan…</option>' : '');
   pick.value = editPlanId;
@@ -443,7 +443,7 @@ async function savePlan() {
   const body = {
     name: $('.planhead [name=name]', ed).value, start: $('.planhead [name=start]', ed).value,
     first_week: $('.planhead [name=first_week]', ed).value, ends: $('.planhead [name=ends]', ed).value, active: $('.planhead [name=active]', ed).checked,
-    notes: $('textarea[name=notes]', ed).value, schedule: $('[name=schedule]', ed)?.value || 'weekdays', weeks: $('[name=weeks]', ed)?.value || 'calendar',
+    notes: $('textarea[name=notes]', ed).value, schedule: $('[name=schedule]', ed)?.value || 'weekdays', weeks: $('[name=weeks]', ed)?.value || 'calendar', goal: $('[name=goal]', ed)?.value || '',
     phases: $$('#phases tbody tr').map(tr => Object.fromEntries(
       ['exercise', 'from_week', 'to_week', 'days', 'sets', 'reps'].map(n => [n, $(`[name=${n}]`, tr).value]))).filter(p => p.exercise.trim()),
     days: collectGroups(), blocks: collectBlocks()
@@ -498,7 +498,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#gRange').onchange = renderGraphs;
 
   $('#planPick').onchange = ev => { editPlanId = ev.target.value === 'new' ? 'new' : +ev.target.value; renderPlan(); };
-  $('#newPlan').onclick = () => { editPlanId = 'new'; renderPlan(); };
+  $('#newPlan').onclick = () => { editPlanId = 'new'; newByDefault = false; renderPlan(); };
   $('#planEditor').addEventListener('input', calcPhases);
   $('#planEditor').addEventListener('click', async ev => {
     const id = ev.target.id;

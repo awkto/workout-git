@@ -40,11 +40,18 @@ optionally `started` and `finished` (ISO times) and `times` (minutes per group a
 **plans.json**: see `docs/starter-plan.json` for the shape. Exactly one plan has `"active": true`.
 - `schedule`: `rotation` (workouts follow each other, `rest_after` rest days) or `weekdays`
   (`weekday` 0 = Monday).
-- `weeks`: `calendar`, or `cycles` (a cycle ends when every non-optional workout is done once).
+- `goal` (optional): how often a whole cycle should be done, `1/week` or `3/month`. It then sets the expected dates in place
+  of `rest_after`. With `1/week`, `"fixed_days": true` also uses each workout's `weekday`. It is an aim, not a deadline.
+- `weeks`: `calendar`, or `cycles` (a cycle ends when every non-optional workout is done once or skipped).
 - Items: `sets`, `rep_lo`–`rep_hi`, `unit` (`reps`, `sec`, `min`, `km`), `rest` in seconds.
 - `blocks`: stages by week or cycle: `from_week`, `to_week` (null = open), `max_sets`, `rir`, `notes`.
 - To replace a plan part-way, add a new one with `first_week` set to the week or cycle it starts at,
   and set `active: false` and `ends` on the old one. That keeps the old one as a record.
+
+**schedule.json**: what the owner decided about coming sessions, set in the calendar: `{"id":1,"cycle":3,"workout":"Full Body A","date":"2026-01-20"}`,
+or `"skip": true` in place of `date`. `plan_id` is optional: without it, the active plan. All other sessions have only an expected date; `plan.md`
+lists the next ones. Add, change or remove lines only when asked. The order of the workouts stays, a date must come after the
+workout before it, and later ones shift by themselves. Removing the line takes it back.
 
 **body.json**: one record per day: `day` and any of `weight`, `waist`, `body_fat`, `fat_mass`,
 `lean_mass`, `muscle`, `visceral`, `sleep` (hours), `water` (litres), `note`.
@@ -74,7 +81,7 @@ a health condition is a reason to check with a doctor first.
 ## Changing the app
 
 - Plain JavaScript, no build step. Run `npm test`, and look at the page in a phone-sized window.
-- `docs/engine.js` has the rules and totals and must stay free of network and page code.
+- `docs/engine.js` has the rules and totals, also which session comes next and when (`coming`). It must stay free of network and page code.
   `docs/store.js` saves to GitHub, `docs/readable.js` writes the readable files. `docs/phone.html` is the phone app (one
   page with its own style and code), `docs/phone-store.js` connects it to the data. The other files draw the full web page.
 - `server/server.js` is the optional own server: the same rules and files without GitHub. `store.js` sends the same queue of

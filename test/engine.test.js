@@ -35,3 +35,33 @@ test('missing and repeated ids are repaired', () => {
   const db = E.normalise({ entries: [{ id: 5, day: '2026-01-01' }, { id: 5 }, {}] });
   assert.deepEqual(db.entries.map(e => e.id), [5, 6, 7]);
 });
+
+/* coming sessions: cycle 5 closed on Sat 26 Dec, today is Sun 27 Dec */
+const PLAN = (rest, goal = '', weekdays) => ({ id: 1, name: 'P', start: '2026-12-17', first_week: 5, schedule: 'rotation', weeks: 'cycles', active: true, goal, fixed_days: !!weekdays,
+  days: [...['Push A', 'Pull A', 'Push B', 'Pull B'].map((name, i) => ({ name, rest_after: rest[i], weekday: weekdays ? weekdays[i] : null, optional: false, items: [] })), { name: 'Extra', rest_after: 0, weekday: null, optional: true, items: [] }] });
+const LAST = [['2026-12-20', 'Push A'], ['2026-12-21', 'Pull A'], ['2026-12-24', 'Push B'], ['2026-12-26', 'Pull B']], T = '2026-12-27';
+const soon = (plan, done, marks = [], trained = false, k = 5) => E.coming(plan, done, marks, T, '2027-02-07', trained).slice(0, k).map(x => `${x.cycle} ${x.workout} ${x.date.slice(5)}${x.set ? '*' : ''}`).join(', ');
+test('coming sessions: spread over the goal, else the rest days', () => {
+  assert.equal(soon(PLAN([0, 1, 0, 2], '1/week'), LAST), '6 Push A 12-28, 6 Pull A 12-30, 6 Push B 01-01, 6 Pull B 01-02, 7 Push A 01-04');
+  assert.equal(soon(PLAN([0, 1, 0, 2]), LAST, [], false, 2), '6 Push A 12-29, 6 Pull A 12-30');
+  assert.equal(soon(PLAN([0, 1, 0, 2], '1/week', [0, 1, 3, 4]), LAST), '6 Push A 12-28, 6 Pull A 12-29, 6 Push B 12-31, 6 Pull B 01-01, 7 Push A 01-04');
+});
+test('coming sessions: a set date, a skip, and what was jumped over', () => {
+  const p = PLAN([0, 1, 0, 2], '1/week'), m = (cycle, workout, date) => ({ cycle, workout, date, skip: !date });
+  assert.equal(soon(p, LAST, [m(6, 'Pull A', '2026-12-31')], false, 3), '6 Push A 12-28, 6 Pull A 12-31*, 6 Push B 01-02');
+  assert.match(soon(p, LAST, [m(6, 'Push A')]), /^6 Pull A/);
+  assert.equal(soon(p, [...LAST, [T, 'Push B']], [], true, 4), '6 Push A 12-29, 6 Pull A 12-31, 6 Pull B 01-02, 7 Push A 01-04');
+  assert.deepEqual(E.cycles(p, LAST.slice(0, 3), [m(5, 'Pull B')]).map(c => [c.n, c.last]), [[5, '2026-12-24'], [6, null]]);   // skipping the last one ends the cycle
+});
+test('goal and dates are saved, checked, and go with their plan', () => {
+  const db = { ...E.emptyDb(), plans: [PLAN([0, 1, 0, 2])] }, put = (path, body) => E.apply(db, { method: 'PUT', path, body, id: ++id, at: '2026-12-27T10:00:00+00:00' }), st = () => E.state(db, T);
+  put('plan_goal/1', { goal: '1/week', fixed_days: true, weekdays: { 'Push A': 2 } }); let p = st().plans[0]; assert.deepEqual([p.goal, p.fixed_days, p.days[0].weekday, p.days[1].rest_after], ['1/week', true, 2, 1]);
+  assert.throws(() => put('plan_goal/1', { goal: '2/week' }), /goal/);   // 8 sessions don't fit in a week
+  put('plan_items/1', { name: 'Push A', items: [] }); const { goal, fixed_days, ...older } = p; put('plans/1', older); assert.equal(st().plans[0].goal, '1/week');   // a page that doesn't know goals keeps it
+  put('schedule', { cycle: 5, workout: 'push a', date: '2026-12-30' }); assert.deepEqual(st().schedule, [{ cycle: 5, workout: 'Push A', date: '2026-12-30', skip: false }]); assert.equal(st().summary.coming[0].set, true);
+  for (const w of ['Push A', 'Pull A', 'Push B']) put('schedule', { cycle: 5, workout: w, skip: true });
+  assert.throws(() => put('schedule', { cycle: 5, workout: 'Pull B', skip: true }), /at least one/); assert.throws(() => put('schedule', { cycle: 5, workout: 'Extra', skip: true }), /non-optional/);
+  put('schedule', { cycle: 5, workout: 'Push A' }); assert.equal(db.schedule.length, 2);
+  db.schedule.push({ cycle: 5, workout: 'Gone', skip: 1 }, { cycle: 'x' }, { cycle: 6, workout: 'Push A', date: 'soon' }, { cycle: 6, workout: 'Pull A', date: '2027-01-06' }); assert.deepEqual(st().schedule.map(m => m.workout), ['Pull A', 'Push B', 'Pull A']);   // odd lines written by hand
+  E.apply(db, { method: 'DELETE', path: 'plans/1', id: ++id }); assert.ok(!db.schedule.some(m => m.plan_id));
+});

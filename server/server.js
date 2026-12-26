@@ -11,7 +11,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), zlib = require('zlib'), os = require('os');
 const DOCS = path.join(__dirname, '..', 'docs'), Engine = require(path.join(DOCS, 'engine.js')), Readable = require(path.join(DOCS, 'readable.js'));
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png', ttf: 'font/ttf', txt: 'text/plain' };
-const ROUTES = ['entries', 'plans', 'plan_items', 'sessions', 'body', 'scans', 'foods', 'food_log', 'app_days', 'diary', 'app', 'settings'];
+const ROUTES = ['entries', 'plans', 'plan_items', 'sessions', 'body', 'scans', 'foods', 'food_log', 'app_days', 'diary', 'app', 'settings', 'schedule', 'plan_goal'];
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 
 /* ---------- the data folder ---------- */

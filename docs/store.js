@@ -124,6 +124,8 @@ const Store = (() => {
       if (t === 'app') return 'app settings';
       if (t === 'entries') return del ? 'delete entry' : `${b.exercise} ${b.day}`;
       if (t === 'plan_items') return `plan: ${b.name}`;
+      if (t === 'plan_goal') return `goal: ${b.goal || 'none'}`;
+      if (t === 'schedule') return `${b.skip ? 'skip' : b.date ? 'move' : 'no set date for'} ${b.workout}${b.date && !b.skip ? ' to ' + b.date : ''}`;
       if (t === 'plans') return del ? 'delete plan' : `plan: ${b.name}`;
       if (t === 'sessions') return del ? 'delete workout record' : `finish ${b.name} ${b.day}`;
       return `${del ? 'delete ' : ''}${t.replace('_', ' ')} ${b.name || b.day || k || ''}`.trim();
@@ -307,7 +309,9 @@ const Store = (() => {
   async function seed(local) {
     const ops = [], add = (path, body, at) => ops.push({ method: 'POST', path, body, id: nextId(), at: at || localTime() });
     const src = local && !isEmpty(local) ? local : { ...Engine.emptyDb(), plans: await starterPlans() };
-    for (const p of src.plans) add('plans', p);
+    const pid = {};   // the plans get new ids; the dates set in the calendar follow them
+    for (const p of src.plans) { add('plans', p); pid[p.id] = ops.at(-1).id; }
+    for (const { id, ...m } of src.schedule) if (!m.plan_id || pid[m.plan_id]) ops.push({ method: 'PUT', path: 'schedule', body: { ...m, ...(m.plan_id ? { plan_id: pid[m.plan_id] } : {}) }, id: nextId(), at: localTime() });
     const days = {};   // gym days from the phone app stay together
     for (const t of ['entries', 'sessions']) for (const r of src[t]) if (r.app) ((days[r.app] ||= { day: r.day, entries: [], sessions: [] })[t]).push(r);
     for (const [uid, body] of Object.entries(days)) { const op = { method: 'PUT', path: 'app_days/' + uid, body, id: nextId(), at: localTime() }; set('lastId', op.id + 200); ops.push(op); }

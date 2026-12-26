@@ -2,6 +2,7 @@
 /* Connects the phone app (phone.html) to the data in store.js. The app speaks a small set of calls, "http(method, path, body)":
      PUT/DELETE /api/app/days/<id>    one finished gym day          PUT/DELETE /api/app/diary/<id>   one diary entry
      PUT /api/app/plan                the exercises of one workout  PUT /api/app/state/settings      the app's own settings
+     PUT /api/app/goal                how often, and on which days  PUT /api/app/schedule            a date or a skip for a coming session
      PUT /api/app/state/live          the session running now       GET /api/app                     everything the phone needs
    Every change is kept on the phone first; store.js sends it to GitHub or to your server. */
 const Backend = (() => {
@@ -31,6 +32,8 @@ const Backend = (() => {
       Store.request('PUT', '/api/plan_items/' + body.plan_id, { name: body.name, items: body.items });
       return { ok: true };
     }
+    if (kind === 'goal') { const { plan_id, ...rest } = body; Store.request('PUT', '/api/plan_goal/' + plan_id, rest); return { ok: true }; }
+    if (kind === 'schedule') return Store.request('PUT', '/api/schedule', body);
     if (key === 'settings') return Store.request('PUT', '/api/app', body);
     if (key === 'live') {
       if (Store.info().remote && Store.cfg().live !== false) { liveText = Readable.live(Engine.state(Store.db(), today()), body, Store.db().app, Date.now()); pushLive(); }
@@ -39,7 +42,7 @@ const Backend = (() => {
     await Store.sync();
     const st = Engine.state(Store.db(), today()), o = own(), changed = new Set(Object.keys(o).filter(k => look(k) !== o[k])), i = Store.info();
     const uids = new Map([...Store.db().entries, ...Store.db().sessions].filter(r => r.app).map(r => [r.id, r.app])), mine = r => { const u = uids.get(r.id); return u && o[u] && !changed.has(u); };
-    return { today: today(), plan: st.plans.find(p => p.active) || null, groups: st.summary.groups, entries: st.entries.filter(e => !mine(e)), sessions: st.sessions.filter(s => !mine(s)),
+    return { today: today(), plan: st.plans.find(p => p.active) || null, groups: st.summary.groups, schedule: st.schedule, past_cycles: Engine.pastCycles(st.entries, st.plans, today()), entries: st.entries.filter(e => !mine(e)), sessions: st.sessions.filter(s => !mine(s)),
       days: [], gone: [...changed], diary: st.diary, state: { settings: Object.keys(Store.db().app).length ? Store.db().app : null }, apk: null, backup: null,
       error: i.state === 'error' || i.state === 'offline' ? i.message : null };
   }
