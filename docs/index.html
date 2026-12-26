@@ -23,6 +23,8 @@
 <script src="body.js" defer></script>
 <script src="food.js" defer></script>
 <script src="graphs.js" defer></script>
+<script src="progress.js" defer></script>
+<script src="diary.js" defer></script>
 <script src="scans.js" defer></script>
 <script src="nav.js" defer></script>
 <script src="setup.js" defer></script>
@@ -35,6 +37,7 @@
   <nav>
     <button data-tab="today" class="on">Today</button>
     <button data-tab="entries">Entries</button>
+    <button data-tab="diary">Diary</button>
     <button data-tab="food">Food</button>
     <button data-tab="graph">Graphs</button>
     <button data-tab="scans">Scans</button>
@@ -89,6 +92,15 @@
     </div>
   </section>
 
+  <section id="tab-diary" hidden>
+    <form class="card dyform" id="diaryNew">
+      <textarea name="text" aria-label="Diary entry" placeholder="How do you feel? Soreness, sleep, how the new weights went. Use #tags if you like." required></textarea>
+      <div class="row"><label>Date <input type="date" name="day" required></label><span class="spacer"></span><button class="primary" type="submit">Add</button></div>
+    </form>
+    <div id="diaryTags" class="tags"></div>
+    <div id="diaryList"></div>
+  </section>
+
   <section id="tab-food" hidden>
     <div class="card" id="food"></div>
     <div class="card" id="foodDays"></div>
@@ -112,7 +124,14 @@
       <div id="ovEmpty" class="empty" hidden></div>
       <div id="ovDays" class="ovdays"></div>
     </div>
-    <div class="card full"><div class="ghead"><h2>Body</h2><span class="spacer"></span><span class="unitsw" data-key="body"></span>
+    <h2 class="sechead">Progress</h2>
+    <div class="card full"><div class="ghead"><h2>Strength <span class="muted small">· estimated one-rep max, best set of each day. Tap one for details</span></h2><span class="spacer"></span><span class="unitsw" data-key="pg"></span></div>
+      <div id="pgStrength" class="pglist"></div></div>
+    <div class="card full"><h2>Sets per week <span class="muted small">· by main muscle group</span></h2><div id="pgMuscles" class="heatwrap"></div></div>
+    <div class="card" id="pgRunCard"><h2>Run speed <span class="muted small">· average of the longest run each day</span></h2><div class="chart small"><canvas id="cPgRun"></canvas></div></div>
+    <div class="card" id="pgKmCard"><h2>Distance per week</h2><div class="chart small"><canvas id="cPgKm"></canvas></div></div>
+    <h2 class="sechead">Body</h2>
+    <div class="card full"><div class="ghead"><h2>Weight and fat</h2><span class="spacer"></span><span class="unitsw" data-key="body"></span>
       <select id="bRange" aria-label="Range for body, sleep and water"><option value="30" selected>Last month</option><option value="90">Last 3 months</option><option value="365">Last year</option><option value="0">All time</option></select></div>
       <div class="chart"><canvas id="cBody"></canvas></div>
       <div id="bodyEmpty" class="empty" hidden>No weigh-ins in this range.</div><div id="bodyNote" class="muted small"></div></div>

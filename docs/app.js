@@ -47,7 +47,7 @@ function splitBars(sp) {
 const repsCell = e => isRun(e) ? e.reps.map(mmss2).join(',') : repsText(e.reps);
 const kgSets = e => isRun(e) ? e.reps.map((_, i) => runText(e, i)).join('; ')
   : e.weights?.some(w => w != null)
-  ? e.reps.map((r, i) => e.weights[i] == null ? `${r}` : `${e.weights[i]}×${r}`).join(', ')
+  ? e.reps.map((r, i) => e.weights[i] == null ? `${r}` : `${e.weights[i]}×${r}`).join(', ') + (e.hand ? ' per hand' : '')
   : e.reps.join(', ');
 // resize a per-set list to n sets: trim, or repeat the last value
 const fitSets = (txt, n) => {
@@ -102,6 +102,7 @@ function render() {
   renderFood();
   renderToday();
   renderEntries();
+  renderDiary();
   renderPlan();
   if (tab === 'graph') renderGraphs();
   if (tab === 'scans') renderScans();
@@ -311,7 +312,7 @@ function targetForWeek(plan, weekStartIso, exLower) {
 
 function renderGraphs() {
   if (!window.Chart) return setTimeout(renderGraphs, 100);
-  renderOverview(); renderBodyCharts();
+  renderOverview(); renderProgress(); renderBodyCharts();
   const exs = exercises(), sel = $('#gEx'), cur = sel.value || localGet('gEx');
   sel.innerHTML = exs.map(x => `<option>${esc(x)}</option>`).join('');
   if (!exs.length) return;

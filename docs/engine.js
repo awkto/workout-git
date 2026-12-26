@@ -627,7 +627,7 @@ const Engine = (() => {
     return clone({
       entries, plans, body, sessions: db.sessions.map(sessionRow).sort(newest), scans: db.scans.map(scanRow).sort((a, b) => cmp(b.day, a.day)),
       scan_metrics: SCAN_METRICS.map(({ hi, ...m }) => m), foods, food_log: [...db.food_log].sort((a, b) => cmp(b.day, a.day) || a.id - b.id), settings,
-      diary: db.diary.map(r => ({ id: r.id, uid: diaryUid(r), day: r.day, time: r.time || '', author: r.author || 'me', text: r.text || '' })).sort((a, b) => cmp(b.day, a.day) || cmp(b.time, a.time) || b.id - a.id),
+      diary: db.diary.map(r => ({ id: r.id, uid: diaryUid(r), day: r.day, time: r.time || '', author: r.author || 'me', text: r.text || '', tags: [...new Set([...(r.text || '').matchAll(/(?:^|[^\w&])#(\w[\w-]*)/g)].map(m => m[1].toLowerCase()))] })).sort((a, b) => cmp(b.day, a.day) || cmp(b.time, a.time) || b.id - a.id),
       protein_target: { per_kg: settings.protein_per_kg, kg, grams: round(settings.protein_per_kg * (kg || FALLBACK_KG)) },
       summary: summary(entries, plans, today),
     });

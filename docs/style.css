@@ -756,6 +756,25 @@ details.splits input[name=sp_fill] { font-size: 14px; font-weight: 400; margin-b
 .spbars i { flex: 1 1 0; max-width: 14px; min-height: 1px; background: var(--good); border-radius: 2px 2px 0 0; }
 #entTable td.splits { white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; color: var(--muted); font-size: 13px; }
 
+/* ---------- progress ---------- */
+.pglist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); column-gap: 28px; }
+.pgrow { display: grid; grid-template-columns: 1fr auto 108px; align-items: center; gap: 12px; width: 100%; padding: 8px 0; border: 0; border-top: 1px solid var(--line2); border-radius: 0; background: none; text-align: left; }
+.pgrow small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.pgn { min-width: 0; } .pgv { text-align: right; font-variant-numeric: tabular-nums; }
+.spark polyline { fill: none; stroke: var(--chart); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark circle { fill: var(--chart); stroke: var(--panel); stroke-width: 2; } .spark .hit { fill: transparent; stroke: none; }
+.heatwrap { overflow-x: auto; }
+.heat { width: 100%; border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
+.heat th { font-weight: 500; font-size: 13px; color: var(--muted); text-align: center; padding: 2px; } .heat th:first-child { text-align: left; color: var(--text); white-space: nowrap; padding-right: 8px; }
+.heat td { text-align: center; padding: 7px 4px; border-radius: 6px; min-width: 30px; background: color-mix(in srgb, var(--accent) var(--h), var(--panel2)); }
+/* ---------- diary ---------- */
+#tab-diary { max-width: 720px; margin: 0 auto; }
+.dyform textarea { width: 100%; min-height: 96px; font: inherit; resize: vertical; } .dyform .row { display: flex; gap: 10px; align-items: flex-end; margin-top: 10px; } .dyform .spacer { flex: 1; }
+#diaryList h3 { font-size: 14px; margin: 18px 2px 8px; } #diaryList h3 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.dy { padding: 12px 16px; margin-bottom: 8px; } .dy p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dymeta { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 13px; margin-top: 6px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; } .tag { border: 0; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: 14px; } .tag[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+@media (max-width: 480px) { .pgrow { grid-template-columns: minmax(0, 1fr) 84px auto; gap: 10px; } .pgrow .spark { width: 84px; height: 22px; } .pgv { white-space: nowrap; min-width: 92px; } .heat td { padding: 7px 0; min-width: 26px; } .heat th { font-size: 11px; } }
 /* ---------- saving status + setup dialog ---------- */
 #sync { background: transparent; border: 0; color: inherit; font-size: 12px; font-weight: 600; padding: 4px 6px; white-space: nowrap; opacity: .85; }
 #sync::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #4cc98a; }

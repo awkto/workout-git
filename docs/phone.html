@@ -569,14 +569,16 @@ async function sync(shout){if(SY.busy||!Store.info().mode)return;SY.busy=true;if
   for(const k of t.dyx)if(!D.diary.some(x=>x.uid==k)){await http('DELETE','/api/app/diary/'+k);delete SY.dy[k]}
   for(const w of t.wk){const j=JSON.stringify(wkRows(w));try{await http('PUT','/api/app/plan',{plan_id:SY.pid,name:w.plan,items:wkRows(w)});SY.wk[w.plan]=j}catch(e){if(e.code==400||e.code==404)bad=e;else throw e}}
   const ls=liveSig();if(ls!=(SY.live||'')){await http('PUT','/api/app/state/live',D.day?{D:{day:D.day,days:D.days,active:D.active,hist:own().filter(h=>h.gid==D.day.id)}}:{});SY.live=ls}
-  const r=await http('GET','/api/app');if(SY.st==null&&r.state.settings){try{adopt(r.state.settings)}catch{}}
-  pull(r);const ss=setsSig();if(ss!=SY.st){await http('PUT','/api/app/state/settings',JSON.parse(ss));SY.st=ss}
+  const r=await http('GET','/api/app'),sv=r.state.settings&&JSON.stringify(r.state.settings);let took=false;if(sv&&sv!=SY.sv){if(SY.st==null||setsSig()==SY.st)try{took=adopt(r.state.settings,SY.st!=null);SY.st=setsSig()}catch{}SY.sv=sv}
+  pull(r,took);const ss=setsSig();if(ss!=SY.st){await http('PUT','/api/app/state/settings',JSON.parse(ss));SY.st=ss}
   SY.at=Date.now();SY.err=bad?'Something could not be saved: '+bad.message:r.error||null}catch(e){SY.err=e.message}
  SY.busy=false;saveQuiet();if(shout)say(SY.err?SY.err:'Synced');if(!typing()&&!g?.ax&&!sd)draw()}
 function saveQuiet(){const f=later;clearTimeout(latT);save();clearTimeout(latT)}
 /* first start on a phone: take over the settings an earlier install left in the repo */
-function adopt(s){Object.assign(D.alias,s.alias);Object.assign(D.grp,s.grp);Object.assign(D.fields,s.fields);Object.assign(D.set,s.set);Object.assign(D.ex,s.ex);for(const w of s.wk||[])if(!D.wk.some(x=>x.id==w.id))D.wk.push(w)}
-function pull(r){let cutlog=false;
+/* settings from another device (or an earlier install), taken over when nothing was changed here meanwhile. Returns whether anything changed */
+function adopt(s,all){const was=setsSig(),n0=()=>{for(const[n,e]of Object.entries(D.ex))if(!s.ex?.[n]){e.name=n;e.base=BASE0[n]||0;delete e.hand}};if(all){D.alias={};D.grp={};n0();D.wk=D.wk.filter(w=>w.plan)}
+ Object.assign(D.alias,s.alias);Object.assign(D.grp,s.grp);Object.assign(D.fields,s.fields);Object.assign(D.set,s.set);Object.assign(D.ex,s.ex);for(const w of s.wk||[])if(!D.wk.some(x=>x.id==w.id))D.wk.push(w);return setsSig()!=was}
+function pull(r,took){let cutlog=!!took;
  /* gym days this phone doesn't have (new install), and ones changed on the web page */
  const u=units();for(const d of r.days)if(!u[d.uid]&&!SY.sent[d.uid]&&d.uid!=D.day?.id&&d.payload?.hist){D.hist.push(...d.payload.hist);if(d.payload.day)D.days.push(d.payload.day);for(const h of d.payload.hist)for(const i of h.items)mkE(D,i.ex);SY.sent[d.uid]=sigU(units()[d.uid]);cutlog=true}
  for(const k of r.gone)if(u[k]&&SY.sent[k]==sigU(u[k])){D.hist=D.hist.filter(h=>(h.gid||h.id)!=k);D.days=D.days.filter(d=>d.id!=k);delete SY.sent[k];cutlog=true}
