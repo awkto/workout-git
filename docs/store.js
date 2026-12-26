@@ -19,7 +19,7 @@ const Store = (() => {
 
   /* ---------- the data on this device ---------- */
   // base = the files as last seen on GitHub: {head, shas: {file: blob sha}, db}
-  const base = () => get('base') || { head: null, shas: {}, db: Engine.emptyDb() };
+  const base = () => { const b = get('base') || { head: null, shas: {}, db: {} }; return { ...b, db: { ...Engine.emptyDb(), ...b.db } }; };
   function replay(db, ops) {
     const dropped = [];
     for (const op of ops) {
@@ -40,6 +40,7 @@ const Store = (() => {
     const url = new URL(path, 'http://x/'), rel = url.pathname.replace(/^\/api\//, '');
     if (method === 'GET' && rel === 'state') return Engine.state(current(), url.searchParams.get('today') || localTime().slice(0, 10));
     const op = { method, path: rel, body: body ? Engine.clone(body) : {}, id: nextId(), at: localTime() };
+    if (rel.startsWith('app_days/')) set('lastId', op.id + 200);   // its records take the ids after this one
     view = null;   // another tab may have saved since: start from what is stored
     const next = Engine.clone(current()), res = Engine.apply(next, op);
     if (get('mode') === 'local') { const b = base(); set('base', { ...b, db: next }); }
@@ -93,6 +94,8 @@ const Store = (() => {
   function describe(ops) {
     const one = op => {
       const [t, k] = op.path.split('/'), b = op.body, del = op.method === 'DELETE';
+      if (t === 'app_days') return del ? 'delete a gym day' : `${b.sessions?.[0]?.name || 'workout'} ${b.day}`;
+      if (t === 'app') return 'app settings';
       if (t === 'entries') return del ? 'delete entry' : `${b.exercise} ${b.day}`;
       if (t === 'plans') return del ? 'delete plan' : `plan: ${b.name}`;
       if (t === 'sessions') return del ? 'delete workout record' : `finish ${b.name} ${b.day}`;
@@ -100,6 +103,40 @@ const Store = (() => {
     };
     const all = [...new Set(ops.map(one))];
     return 'data: ' + all.slice(0, 3).join(', ') + (all.length > 3 ? ` and ${all.length - 3} more` : '');
+  }
+
+  // git's own id of a text file, to see which ones changed without downloading them (crypto.subtle needs https)
+  function blobSha(text) {
+    const body = new TextEncoder().encode(text), headr = new TextEncoder().encode(`blob ${body.length}\0`), len = headr.length + body.length, a = new Uint8Array((len + 9 + 63) >> 6 << 6), v = new DataView(a.buffer);
+    a.set(headr); a.set(body, headr.length); a[len] = 128; v.setUint32(a.length - 4, len * 8); v.setUint32(a.length - 8, Math.floor(len / 0x20000000));
+    let h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]; const w = new Uint32Array(80), rot = (x, n) => x << n | x >>> 32 - n;
+    for (let o = 0; o < a.length; o += 64) {
+      for (let i = 0; i < 80; i++) w[i] = i < 16 ? v.getUint32(o + i * 4) : rot(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+      let [p, q, r, s, t] = h;
+      for (let i = 0; i < 80; i++) { const [f, k] = i < 20 ? [q & r | ~q & s, 0x5A827999] : i < 40 ? [q ^ r ^ s, 0x6ED9EBA1] : i < 60 ? [q & r | q & s | r & s, 0x8F1BBCDC] : [q ^ r ^ s, 0xCA62C1D6]; [p, q, r, s, t] = [rot(p, 5) + f + t + k + w[i] | 0, p, rot(q, 30), r, s]; }
+      h = [h[0] + p | 0, h[1] + q | 0, h[2] + r | 0, h[3] + s | 0, h[4] + t | 0];
+    }
+    return h.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+  }
+  const MARK = 'Saved by the workout app.';
+  // tree entries for the readable files that differ from what is on GitHub. They are a copy: a problem here never stops a save
+  async function readable(c, head, db) {
+    if (!globalThis.Readable) return [];
+    try {
+      const want = Readable.build(Engine.state(db, localTime().slice(0, 10))), have = new Map((await gh('GET', `/repos/${c.repo}/git/trees/${head}?recursive=1`, null, c)).tree.filter(x => x.type === 'blob').map(x => [x.path, x.sha])), out = [];
+      for (const [p, text] of Object.entries(want)) if (have.get(`${c.dir}/${p}`) !== blobSha(text)) out.push({ path: `${c.dir}/${p}`, mode: '100644', type: 'blob', content: text });
+      for (const p of have.keys()) if (new RegExp(`^${c.dir}/(log|progress)/\\d{4}/[^/]+\\.md$`).test(p) && !(p.slice(c.dir.length + 1) in want)) out.push({ path: p, mode: '100644', type: 'blob', sha: null });
+      return out;
+    } catch (e) { if (e instanceof TypeError && /fetch/i.test(e.message) || e.name === 'AbortError') throw e; console.warn('readable files:', e.message); return []; }
+  }
+  // the session that is running, on the branch "live": always one commit, never merged
+  async function pushLive(text) {
+    const c = cfg(), tree = await gh('POST', `/repos/${c.repo}/git/trees`, { tree: [{ path: 'live.md', mode: '100644', type: 'blob', content: text }] }, c);
+    const { sha } = await gh('POST', `/repos/${c.repo}/git/commits`, { message: 'live session', tree: tree.sha, parents: [] }, c);
+    try { await gh('PATCH', `/repos/${c.repo}/git/refs/heads/live`, { sha, force: true }, c); } catch (e) {
+      if (e.status !== 404 && e.status !== 422) throw e;
+      await gh('POST', `/repos/${c.repo}/git/refs`, { ref: 'refs/heads/live', sha }, c);
+    }
   }
 
   async function syncOnce() {
@@ -117,16 +154,22 @@ const Store = (() => {
         if (landed) set('queue', (get('queue') || []).filter(o => !sent.ids.includes(o.id)));
         set('sent', null);
       }
-      if (head !== b.head) { b = (await pull(c, head, b)).base; set('base', b); view = null; emit('data'); }
+      const moved = head !== b.head;
+      if (moved) { b = (await pull(c, head, b)).base; set('base', b); view = null; emit('data'); }
       const ops = get('queue') || [];
-      if (!ops.length) return;
+      if (!ops.length && !(moved && globalThis.Readable)) return;
       const { db, dropped } = replay(Engine.clone(b.db), ops);
       const changed = Engine.TABLES.filter(t => Engine.serialise(t, db[t]) !== Engine.serialise(t, b.db[t]));
       let next = b;
-      if (changed.length) {
-        const parent = await gh('GET', `/repos/${c.repo}/git/commits/${head}`, null, c);
-        const tree = await gh('POST', `/repos/${c.repo}/git/trees`, { base_tree: parent.tree.sha, tree: changed.map(t => ({ path: `${c.dir}/${t}.json`, mode: '100644', type: 'blob', content: Engine.serialise(t, db[t]) })) }, c);
-        const commit = await gh('POST', `/repos/${c.repo}/git/commits`, { message: describe(ops), tree: tree.sha, parents: [head] }, c);
+      let parent = null, texts = [];
+      if (changed.length || moved && globalThis.Readable) {
+        parent = await gh('GET', `/repos/${c.repo}/git/commits/${head}`, null, c);
+        // the readable files follow every change; another phone has already written them for its own (two app versions must not take turns)
+        if (changed.length || !parent.message?.includes(MARK)) texts = await readable(c, head, db);
+      }
+      if (changed.length || texts.length) {
+        const tree = await gh('POST', `/repos/${c.repo}/git/trees`, { base_tree: parent.tree.sha, tree: changed.map(t => ({ path: `${c.dir}/${t}.json`, mode: '100644', type: 'blob', content: Engine.serialise(t, db[t]) })).concat(texts) }, c);
+        const commit = await gh('POST', `/repos/${c.repo}/git/commits`, { message: (changed.length ? describe(ops) : 'Readable files') + '\n\n' + MARK, tree: tree.sha, parents: [head] }, c);
         set('sent', { commit: commit.sha, parent: head, ids: ops.map(o => o.id) });
         try { await gh('PATCH', `/repos/${c.repo}/git/refs/heads/${c.branch}`, { sha: commit.sha, force: false }, c); } catch (e) {
           if (e.status === 422 || e.status === 409) { set('sent', null); await new Promise(r => setTimeout(r, 300 * (attempt + 1))); continue; }   // someone saved first
@@ -199,7 +242,7 @@ const Store = (() => {
       if (queue.length && before?.repo && before.repo !== repo) throw new Error(`There are ${queue.length} unsaved changes for ${before.repo}. Reconnect to that repo first.`);
       const local = get('mode') === 'local' ? base().db : null;
       set('conn', { repo, token }); set('base', got.base); set('mode', 'github'); view = null;
-      const empty = Engine.TABLES.every(t => t === 'settings' || !got.base.db[t].length);
+      const empty = Engine.TABLES.every(t => !Array.isArray(got.base.db[t]) || !got.base.db[t].length);
       if (empty) await seed(local);
     } catch (e) { throw new Error(explain(e)); }
     await sync();
@@ -214,13 +257,18 @@ const Store = (() => {
     const ops = [], add = (path, body, at) => ops.push({ method: 'POST', path, body, id: nextId(), at: at || localTime() });
     const src = local || { ...Engine.emptyDb(), plans: await starterPlans() };
     for (const p of src.plans) add('plans', p);
-    for (const e of src.entries) add('entries', e, e.created);
-    for (const s of src.sessions) add('sessions', s);
+    const days = {};   // gym days from the phone app stay together
+    for (const t of ['entries', 'sessions']) for (const r of src[t]) if (r.app) ((days[r.app] ||= { day: r.day, entries: [], sessions: [] })[t]).push(r);
+    for (const [uid, body] of Object.entries(days)) { const op = { method: 'PUT', path: 'app_days/' + uid, body, id: nextId(), at: localTime() }; set('lastId', op.id + 200); ops.push(op); }
+    for (const e of src.entries) if (!e.app) add('entries', e, e.created);
+    for (const s of src.sessions) if (!s.app) add('sessions', s);
     for (const b of src.body) add('body', b);
     for (const s of src.scans) add('scans', s);
     for (const f of src.foods) add('foods', f);
     for (const l of src.food_log) add('food_log', l);
     if (Object.keys(src.settings).length) add('settings', src.settings);
+    for (const x of src.diary) ops.push({ method: 'PUT', path: 'diary/' + Engine.diaryUid(x), body: x, id: nextId(), at: localTime() });
+    if (Object.keys(src.app).length) ops.push({ method: 'PUT', path: 'app', body: src.app, id: nextId(), at: localTime() });
     set('queue', ops);
   }
   async function tryLocally() {
@@ -243,6 +291,6 @@ const Store = (() => {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' || info().pending) sync(); });
     setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 5 * 60e3);
   }
-  return { request, sync, connect, tryLocally, disconnect, setupLink, readSetupLink, info, get, set, cfg, onChange: f => listeners.add(f) };
+  return { request, sync, pushLive, blobSha, db: () => Engine.clone(current()), prefix: PREFIX, connect, tryLocally, disconnect, setupLink, readSetupLink, info, get, set, cfg, onChange: f => listeners.add(f) };
 })();
 if (typeof module !== 'undefined') module.exports = Store;

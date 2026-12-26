@@ -10,19 +10,19 @@ for (const t of Engine.TABLES) {
   if (!fs.existsSync(f)) continue;
   try { raw[t] = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { errors.push(`${t}.json is not valid JSON: ${e.message}`); }
 }
-for (const t of ['entries', 'plans', 'sessions', 'foods', 'food_log']) if (Array.isArray(raw[t])) {
+for (const t of ['entries', 'plans', 'sessions', 'foods', 'food_log', 'diary']) if (Array.isArray(raw[t])) {
   const seen = new Set();
   raw[t].forEach((r, i) => { if (!Number.isInteger(r.id)) errors.push(`${t}.json record ${i + 1}: needs a whole-number id`); else if (seen.has(r.id)) errors.push(`${t}.json: id ${r.id} is used twice`); seen.add(r.id); });
 }
 const count = {};
 if (!errors.length) {
   const db = Engine.emptyDb(), at = new Date().toISOString();
-  const paths = { plans: 'plans', entries: 'entries', sessions: 'sessions', body: 'body', scans: 'scans', foods: 'foods', food_log: 'food_log' };
+  const paths = { plans: 'plans', entries: 'entries', sessions: 'sessions', body: 'body', scans: 'scans', foods: 'foods', food_log: 'food_log', diary: 'diary' };
   for (const t of Object.keys(paths)) (raw[t] || []).forEach((r, i) => {
     try {
       if (t === 'plans' && r.active && db.plans.some(p => p.active)) throw new Error('two plans are active: only one can be');
       if (t === 'food_log' && !(raw.foods || []).some(f => f.name.toLowerCase() === String(r.name).toLowerCase())) throw new Error('not in foods.json');
-      Engine.apply(db, { method: 'POST', path: t, body: Object.fromEntries(Object.entries(r).filter(([k, v]) => !(t === 'body' && v === null))), id: r.id ?? i + 1, at });
+      Engine.apply(db, { method: t === 'diary' ? 'PUT' : 'POST', path: t === 'diary' ? 'diary/' + Engine.diaryUid(r) : t, body: Object.fromEntries(Object.entries(r).filter(([k, v]) => !(t === 'body' && v === null))), id: r.id ?? i + 1, at });
       count[t] = (count[t] || 0) + 1;
     } catch (e) { errors.push(`${t}.json record ${i + 1} (${r.day || r.name || r.id}): ${e.message}`); }
   });

@@ -6,7 +6,8 @@ const Engine = (() => {
   class Bad extends Error { constructor(m) { super(m); this.status = 400; } }
   class Missing extends Error { constructor(m = 'not found') { super(m); this.status = 404; } }
 
-  const TABLES = ['entries', 'plans', 'sessions', 'body', 'scans', 'foods', 'food_log', 'settings'];
+  const TABLES = ['entries', 'plans', 'sessions', 'body', 'scans', 'foods', 'food_log', 'diary', 'settings', 'app'];
+  const OBJECTS = ['settings', 'app'];   // one object instead of a list. app: the phone app's own settings
   const SCHEDULES = ['weekdays', 'rotation'], WEEK_MODES = ['calendar', 'cycles'], UNITS = ['reps', 'sec', 'min', 'km'];
   // per-set lists besides reps/weights/rir: [label, whole number?, max]
   const CARDIO = {
@@ -187,14 +188,14 @@ const Engine = (() => {
   }
 
   /* ---------- the db ---------- */
-  function emptyDb() { return { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], settings: {} }; }
+  function emptyDb() { return { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], diary: [], settings: {}, app: {} }; }
   const clone = x => JSON.parse(JSON.stringify(x));
 
   // Files may be edited by hand or by an assistant: fill in ids that are missing or used twice.
   function normalise(db) {
     const out = { ...emptyDb(), ...db };
     for (const t of TABLES) {
-      if (t === 'settings') { if (!out.settings || typeof out.settings !== 'object' || Array.isArray(out.settings)) throw new Error('settings.json must be an object'); continue; }
+      if (OBJECTS.includes(t)) { if (!out[t] || typeof out[t] !== 'object' || Array.isArray(out[t])) throw new Error(`${t}.json must be an object`); continue; }
       if (!Array.isArray(out[t])) throw new Error(`${t}.json must be a list`);
       if (t === 'body' || t === 'scans') continue;
       const seen = new Set();
@@ -205,7 +206,7 @@ const Engine = (() => {
   }
   // one record per line, so each change is a small, readable diff
   function serialise(table, value) {
-    if (table === 'settings' || table === 'plans') return JSON.stringify(value, null, 2) + '\n';
+    if (OBJECTS.includes(table) || table === 'plans') return JSON.stringify(value, null, 2) + '\n';
     return value.length ? '[\n' + value.map(r => JSON.stringify(r)).join(',\n') + '\n]\n' : '[]\n';
   }
 
@@ -245,6 +246,7 @@ const Engine = (() => {
     cardio.spd_lo.forEach((lo, i) => { const hi = cardio.spd_hi[i]; if (lo != null && hi != null && lo > hi) throw new Bad(`set ${i + 1}: min speed is above max speed`); });
     const rec = { id: old ? old.id : ctx.id, day, session: squash(body.session, 60), exercise, reps };
     for (const [k, v] of Object.entries({ weights, rir, ...cardio, splits })) if (v.length) rec[k] = v;
+    if (old?.app) rec.app = old.app;
     rec.note = text(body.note, 500);
     rec.created = old?.created || ctx.at;
     if (old) db.entries[db.entries.indexOf(old)] = rec; else put(db.entries, rec);
@@ -362,7 +364,7 @@ const Engine = (() => {
     return scanRow(rec);
   }
 
-  const sessionRow = r => ({ id: r.id, day: r.day, name: r.name, minutes: r.minutes ?? null, started: r.started || null, finished: r.finished || null, note: r.note || '' });
+  const sessionRow = r => ({ id: r.id, day: r.day, name: r.name, minutes: r.minutes ?? null, started: r.started || null, finished: r.finished || null, note: r.note || '', times: r.times || null });
   function saveSession(db, body, ctx) {
     const day = parseDay(body.day), name = squash(body.name, 60), vals = {};
     if (!name) throw new Bad('workout name is required');
@@ -371,11 +373,41 @@ const Engine = (() => {
       if (body[k] && Number.isNaN(Date.parse(body[k]))) throw new Bad(`bad ${k} time`);
       vals[k] = body[k] || null;
     }
-    if (has(body, 'note')) vals.note = text(body.note, 500);
+    if (has(body, 'note')) vals.note = text(body.note, 2000);
+    if (has(body, 'times')) {   // minutes per group and break, e.g. {"Weights":50,"Run":30,"break":10}
+      const t = Object.entries(body.times || {}).map(([k, v]) => [String(k).slice(0, 30), Math.trunc(num(v, 'minutes', 0, 1440))]);
+      vals.times = t.length ? Object.fromEntries(t) : null;
+    }
     let row = db.sessions.find(s => s.day === day && s.name === name);
     if (!row) put(db.sessions, row = { id: ctx.id, day, name });
     Object.assign(row, vals);
     return sessionRow(row);
+  }
+
+  /* ---------- the phone app ---------- */
+  const uidOk = u => { if (!/^[A-Za-z0-9_-]{2,60}$/.test(u || '')) throw new Bad('bad id'); return u; };
+  // one gym day from the phone. Sending it again replaces it, and its records keep their ids
+  function saveAppDay(db, uid, body, ctx) {
+    uidOk(uid);
+    const day = parseDay(body.day), ids = {};
+    for (const t of ['entries', 'sessions']) { ids[t] = db[t].filter(r => r.app === uid).map(r => r.id); db[t] = db[t].filter(r => r.app !== uid); }
+    let n = 0;
+    const id = t => ids[t].shift() ?? ctx.id + n++;
+    for (const e of body.entries || []) { const r = saveEntry(db, { ...e, day }, { ...ctx, id: id('entries') }); db.entries.find(x => x.id === r.id).app = uid; }
+    for (const s of body.sessions || []) { const r = saveSession(db, { ...s, day }, { ...ctx, id: id('sessions') }); db.sessions.find(x => x.id === r.id).app = uid; }
+    return { ok: true };
+  }
+  function dropAppDay(db, uid) { for (const t of ['entries', 'sessions']) db[t] = db[t].filter(r => r.app !== uid); return { ok: true }; }
+  const diaryUid = r => r.app || 'g' + r.id;
+  function saveDiary(db, uid, body, ctx) {
+    uidOk(uid);
+    const day = parseDay(body.day), txt = text(body.text, 10000), time = String(body.time || '');
+    if (!txt) throw new Bad('the diary entry is empty');
+    if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Bad('time must be HH:MM');
+    const old = db.diary.find(r => diaryUid(r) === uid);
+    const rec = { id: old?.id ?? ctx.id, day, ...(time ? { time } : {}), author: squash(body.author, 40) || 'me', text: txt, ...(old && !old.app ? {} : { app: uid }) };
+    if (old) db.diary[db.diary.indexOf(old)] = rec; else db.diary.push(rec);
+    return { ok: true };
   }
 
   const foodRow = r => ({ id: r.id, name: r.name, serving: r.serving || '', ...Object.fromEntries(Object.keys(NUTRIENTS).map(k => [k, r[k] ?? null])) });
@@ -434,6 +466,8 @@ const Engine = (() => {
         const f = db.foods.find(x => x.id === +key);
         if (f && db.food_log.some(l => lc(l.name) === lc(f.name))) throw new Bad('this food is in your log: remove it from those days first');
       }
+      if (table === 'app_days') return dropAppDay(db, uidOk(key));
+      if (table === 'diary') return drop(db.diary, r => diaryUid(r) === key);
       if (['entries', 'plans', 'sessions', 'foods', 'food_log'].includes(table)) return drop(db[table], r => r.id === +key);
       throw new Missing();
     }
@@ -447,17 +481,26 @@ const Engine = (() => {
       case 'POST foods': case 'PUT foods': return saveFood(db, body, op, id);
       case 'POST food_log': return logFood(db, body, op);
       case 'PUT food_log': return setServings(db, body, id);
+      case 'PUT app_days': return saveAppDay(db, key, body, op);
+      case 'PUT diary': return saveDiary(db, key, body, op);
+      case 'PUT app': db.app = clone(body); return { ok: true };
       case 'POST settings': return saveSettings(db, body);
     }
     throw new Missing();
   }
 
   /* ---------- reads ---------- */
-  function entryOut(r) {
+  // dumbbells are logged with the weight in one hand, unless changed for that exercise in the phone app
+  function handRule(db) {
+    const own = new Map();
+    for (const [k, e] of Object.entries(db.app?.ex || {})) for (const n of [k, e?.name || k]) own.set(lc(n), e?.base ? false : e?.hand);
+    return name => own.get(lc(name)) ?? /Dumbbell/.test(name);
+  }
+  function entryOut(r, hand = false) {
     const reps = r.reps, weights = r.weights || [], known = weights.filter(w => w != null), dist = r.dist || [];
     const out = {
       id: r.id, day: r.day, exercise: r.exercise, reps, sets: reps.length, total: reps.reduce((a, b) => a + b, 0), weights, rir: r.rir || [],
-      volume: round(weights.reduce((a, w, i) => a + (w != null && reps[i] != null ? w * reps[i] : 0), 0), 1), top: known.length ? Math.max(...known) : null,
+      volume: round(weights.reduce((a, w, i) => a + (w != null && reps[i] != null ? w * reps[i] : 0), 0) * (hand ? 2 : 1), 1), hand, top: known.length ? Math.max(...known) : null,
     };
     for (const k of Object.keys(CARDIO)) out[k] = r[k] || [];
     out.km = dist.length ? round(dist.reduce((a, d) => a + (d || 0), 0), 2) : null;
@@ -578,12 +621,13 @@ const Engine = (() => {
     return Object.fromEntries(Object.entries(SETTINGS).map(([k, [d]]) => [k, Number(db.settings[k] ?? d)]));
   }
   function state(db, today) {
-    const entries = [...db.entries].sort(newest).map(entryOut), plans = getPlans(db), body = db.body.map(bodyRow).sort((a, b) => cmp(b.day, a.day));
+    const hand = handRule(db), entries = [...db.entries].sort(newest).map(r => entryOut(r, hand(r.exercise))), plans = getPlans(db), body = db.body.map(bodyRow).sort((a, b) => cmp(b.day, a.day));
     const settings = getSettings(db), kg = body.find(b => b.weight != null)?.weight ?? null;
     const foods = db.foods.map(f => ({ ...foodRow(f), uses: db.food_log.filter(l => lc(l.name) === lc(f.name)).length })).sort((a, b) => b.uses - a.uses || cmp(lc(a.name), lc(b.name)));
     return clone({
       entries, plans, body, sessions: db.sessions.map(sessionRow).sort(newest), scans: db.scans.map(scanRow).sort((a, b) => cmp(b.day, a.day)),
       scan_metrics: SCAN_METRICS.map(({ hi, ...m }) => m), foods, food_log: [...db.food_log].sort((a, b) => cmp(b.day, a.day) || a.id - b.id), settings,
+      diary: db.diary.map(r => ({ id: r.id, uid: diaryUid(r), day: r.day, time: r.time || '', author: r.author || 'me', text: r.text || '' })).sort((a, b) => cmp(b.day, a.day) || cmp(b.time, a.time) || b.id - a.id),
       protein_target: { per_kg: settings.protein_per_kg, kg, grams: round(settings.protein_per_kg * (kg || FALLBACK_KG)) },
       summary: summary(entries, plans, today),
     });
@@ -592,6 +636,6 @@ const Engine = (() => {
   // like printf %g: up to 6 significant digits, no trailing zeros
   function g(x, digits = 6) { return String(Number(Number(x).toPrecision(digits))); }
 
-  return { apply, state, emptyDb, normalise, serialise, clone, round, g, addDays, monday, TABLES, SCAN_METRICS, BODY_FIELDS, NUTRIENTS, FALLBACK_KG, Bad, Missing };
+  return { apply, state, handRule, diaryUid, getPlans, emptyDb, normalise, serialise, clone, round, g, addDays, monday, TABLES, SCAN_METRICS, BODY_FIELDS, NUTRIENTS, FALLBACK_KG, Bad, Missing };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

@@ -10,7 +10,13 @@ assistant can read and edit the same files.
 - Works without reception: changes wait on the phone and are sent later
 - "Copy for AI" copies the whole log as text for any chat assistant
 
-Try it without an account: open the page and choose **Try it first**.
+There are two pages on the same data:
+
+- **`phone.html`: the app for the gym.** Rest timer that can start your next set, clocks for weights, core and running,
+  supersets, notes, a diary, undo. Also as an **Android app (APK)**, which keeps timers going and dings with the screen locked.
+- **The front page: everything else**: plan editor, food, body, scans, graphs and the full table.
+
+Try it without an account: open either page and choose **Try it first**.
 
 ## Make your own (about 10 minutes)
 
@@ -26,13 +32,38 @@ An AI coding assistant can do steps 1 to 3 for you: point it at this repo and
    *Read and write*.
 5. **Open your page**, enter the data repo and the token, and press Connect. It adds a starter plan
    that you can edit in the Plan tab or have your assistant replace.
-6. On the phone, use *Add to Home Screen* so it opens like an app.
+6. **On the phone:**
+   - **iPhone:** open `https://<you>.github.io/workout-git/phone.html` in Safari, tap Share, *Add to Home Screen*, and open it
+     from there. Paste the setup link (on a connected device: Settings, Saving, *Copy setup link*) or the repo and token.
+     Do this inside the home screen app: it has its own storage. A web page can't ding with the screen locked, so the app
+     keeps the screen on during a session.
+   - **Android:** the same page works, or install the APK, see below.
 
 With a paid GitHub plan, one private repo can hold both the app and the data, because Pages also
 works from private repos there. Copy this repo into a private one, turn on Pages with *GitHub
 Actions* as the source, and set `repo` in `docs/config.js` to that same repo. Only `docs/` is
 published. If your account has no Actions minutes left for private repos, run
 `scripts/publish.sh` after app changes and let Pages deploy from the `gh-pages` branch instead.
+
+## The Android app
+
+Your fork builds its own APK on GitHub, with your changes in it. Nothing to install on your computer:
+
+1. In your fork open **Actions** and allow workflows (GitHub turns them off in new forks).
+2. Choose **android**, **Run workflow**. After about 5 minutes the APK is under **Releases**. Open that page on the phone and tap it.
+3. **Do this once before you rely on it:** run `scripts/make-android-key.sh` (needs Java and the `gh` tool). It makes your own
+   signing key and stores it as secrets of your fork. Without it every build has a different test key, and Android then only
+   installs a new version after you remove the old one.
+
+The app gets an id from your GitHub name and repo, so several people's versions can sit side by side. Its name is
+*Workout*, or whatever you set in the Actions variable `APP_LABEL`. The APK contains `docs/`, the same files as the website,
+so there is one app to change. To build on your own computer: `cd android && ./gradlew assembleRelease` (Android SDK, Java 17).
+
+## For your AI assistant
+
+Besides the JSON files, the app writes readable ones next to them: `feed.md` (last 7 days and what is next), `INDEX.md`,
+`log/` by month, `progress/` by exercise, `plan.md`, `body.md`, `records.md`. While a session runs, `live.md` on the branch
+`live` shows it set by set, so an assistant can follow along (turn off with `live: false` in `docs/config.js`).
 
 ## Good to know
 
@@ -48,10 +79,12 @@ published. If your account has no Actions minutes left for private repos, run
 ## Updates
 
 Use **Sync fork** on GitHub to get new versions. Your settings are in `docs/config.js`, which updates
-do not touch.
+do not touch. Changed the app yourself? Git merges template updates with your changes and asks where both touched the same line.
 
 ## Development
 
 No build step and no dependencies. `npm test` runs the tests; `python3 -m http.server -d docs 8000`
 serves the app. `docs/engine.js` holds the rules and totals, `docs/store.js` saves to GitHub.
+`docs/phone.html` is the phone app; `docs/phone-github.js` connects it to the data and is the one file to replace for
+another backend, such as your own server.
 Chart.js (MIT) is included in `docs/vendor`.

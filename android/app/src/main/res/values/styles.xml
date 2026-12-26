@@ -1,0 +1,10 @@
+<resources>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app</item>
+        <item name="android:statusBarColor">@color/app</item>
+        <item name="android:navigationBarColor">@color/app</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="27">true</item>
+    </style>
+    <color name="app">#eceee8</color>
+</resources>

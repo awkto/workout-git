@@ -34,7 +34,7 @@ function showSaving() {
       : i.pending ? `${i.pending} change${i.pending > 1 ? 's' : ''} waiting to be sent.` : 'Everything is saved on GitHub.';
   openDialog(`<h2>Saving</h2><p>${line}</p>
     ${i.mode === 'local' ? setupForm() : `<p class="muted small">Data repo: <a href="https://github.com/${esc(i.repo)}" target="_blank" rel="noopener">${esc(i.repo)}</a></p>
-    <div class="row"><button id="syncNow" class="primary">Sync now</button><button id="linkCopy">Copy link for another phone</button></div>
+    <div class="row"><button id="syncNow" class="primary">Sync now</button><button id="linkCopy">Copy link for another phone</button><a href="phone.html">Phone app</a></div>
     <p class="muted small">That link contains the token: send it only to yourself or the person this app is for.</p>
     <details ${i.state === 'error' ? 'open' : ''}><summary>Change the token or repo</summary>${setupForm()}</details>
     <details><summary>Sign out on this device</summary><p>Removes the data and token from this browser. Your repo is not touched.</p><button id="signOut" class="danger">Sign out</button></details>`}

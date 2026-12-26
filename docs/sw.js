@@ -1,7 +1,8 @@
 /* Keeps a copy of the app on the phone, so it opens with bad reception. Always tries the network first:
    there is no version number to forget when the app changes. Data never goes through here (see store.js). */
 const CACHE = 'workout-app ' + self.registration.scope;
-const FILES = ['./', 'config.js', 'style.css', 'engine.js', 'feed.js', 'store.js', 'app.js', 'gym.js', 'body.js', 'food.js', 'graphs.js', 'scans.js', 'nav.js', 'setup.js', 'vendor/chart.umd.min.js', 'starter-plan.json', 'manifest.json', 'icon.svg'];
+const FILES = ['./', 'config.js', 'style.css', 'engine.js', 'feed.js', 'readable.js', 'store.js', 'app.js', 'gym.js', 'body.js', 'food.js', 'graphs.js', 'scans.js', 'nav.js', 'setup.js', 'vendor/chart.umd.min.js', 'starter-plan.json', 'manifest.json', 'icon.svg',
+  'phone.html', 'phone-github.js', 'phone.webmanifest', 'icon-180.png', 'icon-512.png', ...['Barlow-400', 'Barlow-500', 'Barlow-600', 'Barlow-700', 'BarlowSemiCondensed-600', 'BarlowSemiCondensed-700'].map(f => `fonts/${f}.ttf`)];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

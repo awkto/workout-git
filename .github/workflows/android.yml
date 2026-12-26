@@ -1,0 +1,62 @@
+# Builds the Android app (APK) and puts it on the repo's Releases page. Works the same in a fork.
+# Start it with Actions -> android -> Run workflow, or by pushing a tag such as v1.2.
+name: android
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write   # to make the release
+concurrency:
+  group: android
+jobs:
+  apk:
+    runs-on: ${{ vars.OH_RUNNER || 'ubuntu-latest' }}   # OH_RUNNER: label of an own runner, for private repos
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm test
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android SDK
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ] || [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            export ANDROID_HOME="$RUNNER_TEMP/android-sdk"; mkdir -p "$ANDROID_HOME/cmdline-tools"
+            curl -fsSL -o "$RUNNER_TEMP/tools.zip" https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q "$RUNNER_TEMP/tools.zip" -d "$RUNNER_TEMP/tools" && mv "$RUNNER_TEMP/tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          fi
+          set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      - name: Build
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: workout
+          LABEL: ${{ vars.APP_LABEL }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            printf %s "$KEY_B64" | base64 -d > "$RUNNER_TEMP/key.p12"; export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/key.p12"
+          else
+            echo "::warning::No signing key, so this is a test build: the next version can't be installed over it. Run scripts/make-android-key.sh once."
+          fi
+          # an id of its own for every fork: io.github.<owner>.<repo>, letters and digits only
+          part() { p=$(printf %s "$1" | tr 'A-Z-' 'a-z_' | tr -cd 'a-z0-9_'); case $p in [a-z]*) ;; *) p=a$p ;; esac; printf %s "$p"; }
+          id="io.github.$(part "$GITHUB_REPOSITORY_OWNER").$(part "${GITHUB_REPOSITORY#*/}")"
+          name="1.$GITHUB_RUN_NUMBER"
+          cd android && ./gradlew -q --no-daemon -PappId="$id" -PappLabel="$LABEL" -PversionCode="$GITHUB_RUN_NUMBER" -PversionName="$name" assembleRelease
+          rm -f "$RUNNER_TEMP/key.p12"
+          mv app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/workout-$name.apk"
+          "$ANDROID_HOME"/build-tools/34.0.0/apksigner verify --print-certs "$RUNNER_TEMP/workout-$name.apk" | grep -m1 SHA-256
+          echo "NAME=$name" >> "$GITHUB_ENV"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-$NAME"
+          gh release create "$tag" "$RUNNER_TEMP/workout-$NAME.apk" --target "$GITHUB_SHA" --title "Android app $NAME" --notes "Open this page on the phone and tap workout-$NAME.apk. Android asks once to allow installing from the browser."

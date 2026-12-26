@@ -2,14 +2,15 @@
 const crypto = require('crypto');
 module.exports = function fakeGitHub({ isPrivate = true, files = {}, empty = false } = {}) {
   const blobs = {}, commits = {}, sha = s => crypto.createHash('sha1').update(s).digest('hex');
-  let head = null, fail = null, n = 0; const log = [];
-  const blob = s => { const h = sha('b' + s); blobs[h] = s; return h; };
+  let live = null, head = null, fail = null, n = 0; const log = [];
+  const blob = s => { const h = sha(`blob ${Buffer.byteLength(s)}\0${s}`); blobs[h] = s; return h; };
   function commit(tree, parent, message) { const h = sha('c' + ++n + message); commits[h] = { tree, parent, message }; return h; }
   const trees = {};
   if (!empty) head = commit(Object.fromEntries(Object.entries({ 'README.md': 'x', ...files }).map(([p, s]) => [p, blob(s)])), null, 'init');
   const isAncestor = (a, b) => { for (let c = b; c; c = commits[c].parent) if (c === a) return true; return false; };
   const api = {
     log, fail: f => { fail = f; }, get head() { return head; }, commits, get private() { return isPrivate; },
+    live: () => live && { text: blobs[commits[live].tree['live.md']], files: Object.keys(commits[live].tree), parent: commits[live].parent },
     read: p => head && blobs[commits[head].tree[p]] !== undefined ? blobs[commits[head].tree[p]] : null,
     edit(p, s, message = 'edit') { head = commit({ ...commits[head].tree, [p]: blob(s) }, head, message); },
     messages() { const out = []; for (let c = head; c; c = commits[c].parent) out.push(commits[c].message); return out; },
@@ -24,9 +25,12 @@ module.exports = function fakeGitHub({ isPrivate = true, files = {}, empty = fal
       }
       if (method === 'GET' && (m = p.match(/^\/git\/blobs\/(\w+)$/))) return j(200, { content: Buffer.from(blobs[m[1]]).toString('base64').replace(/.{60}/g, '$&\n') });
       if (method === 'POST' && p === '/git/blobs') return j(201, { sha: blob(body.content) });
-      if (method === 'GET' && (m = p.match(/^\/git\/commits\/(\w+)$/))) return j(200, { tree: { sha: 't' + m[1] } });
-      if (method === 'POST' && p === '/git/trees') { const t = { ...commits[body.base_tree.slice(1)].tree }; for (const f of body.tree) t[f.path] = blob(f.content); const h = sha('t' + ++n); trees[h] = t; return j(201, { sha: h }); }
-      if (method === 'POST' && p === '/git/commits') return j(201, { sha: commit(trees[body.tree], body.parents[0], body.message) });
+      if (method === 'GET' && (m = p.match(/^\/git\/commits\/(\w+)$/))) return j(200, { message: commits[m[1]].message, tree: { sha: 't' + m[1] } });
+      if (method === 'GET' && (m = p.match(/^\/git\/trees\/(\w+)\?recursive=1$/))) return j(200, { tree: Object.entries(commits[m[1]].tree).map(([path, sha]) => ({ path, sha, type: 'blob' })) });
+      if (method === 'POST' && p === '/git/trees') { const t = body.base_tree ? { ...commits[body.base_tree.slice(1)].tree } : {}; for (const f of body.tree) if (f.sha === null) delete t[f.path]; else t[f.path] = blob(f.content); const h = sha('t' + ++n); trees[h] = t; return j(201, { sha: h }); }
+      if (method === 'POST' && p === '/git/commits') return j(201, { sha: commit(trees[body.tree], body.parents[0] ?? null, body.message) });
+      if (method === 'PATCH' && p.endsWith('/live')) { if (!live) return j(422, { message: 'Reference does not exist' }); live = body.sha; return j(200, {}); }
+      if (method === 'POST' && p === '/git/refs') { live = body.sha; return j(201, {}); }
       if (method === 'PATCH') { if (commits[body.sha].parent !== head) return j(422, { message: 'Update is not a fast forward' }); head = body.sha; return j(200, {}); }
       if (method === 'PUT' && (m = p.match(/^\/contents\/(.+)$/))) { const t = head ? commits[head].tree : {}; head = commit({ ...t, [m[1]]: blob(Buffer.from(body.content, 'base64').toString()) }, head, body.message); return j(201, {}); }
       if (method === 'GET' && (m = p.match(/^\/compare\/(\w+)\.\.\.(\w+)$/))) return !commits[m[1]] ? j(404, {}) : j(200, { status: m[1] === m[2] ? 'identical' : isAncestor(m[1], m[2]) ? 'ahead' : 'diverged' });

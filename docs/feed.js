@@ -33,12 +33,13 @@ const Feed = (() => {
   function duration(x) {
     if (!x.minutes) return '–';
     const span = Math.round((Date.parse(x.finished) - Date.parse(x.started)) / 6e4);
-    return `${x.minutes} min` + (x.started && x.finished && span - x.minutes >= 3 ? ` (${span} elapsed)` : '');
+    const t = x.times ? Object.entries(x.times).filter(([k]) => k !== 'break').map(([k, m]) => `${k} ${m}`).join(', ') : '';
+    return `${x.minutes} min` + (x.started && x.finished && span - x.minutes >= 3 ? ` (${span} elapsed)` : '') + (t ? `; ${t}` : '') + (x.times?.break ? `, breaks ${x.times.break} (not counted)` : '');
   }
 
   function markdown(st, now = new Date()) {
     const s = st.summary, plan = st.plans.find(p => p.active), unit = s.period, out = [];
-    out.push('# Workout log', '', `As of ${now.toString().slice(0, 21)}. Today is ${dshort(s.today)}. Weeks run Monday–Sunday. Numbers are reps unless the note says otherwise; weights are kg, `
+    out.push('# Workout log', '', `As of ${now.toString().slice(0, 21)}. Today is ${dshort(s.today)}. Weeks run Monday–Sunday. Numbers are reps unless the note says otherwise; weights are kg (one hand for dumbbells; their volume counts both), `
       + 'RIR = reps in reserve (estimated reps left before failure).', '');
     if (plan) {
       out.push(`## Current plan: ${plan.name}`, '', (unit === 'cycle'
@@ -105,6 +106,7 @@ const Feed = (() => {
       for (const x of st.sessions.slice(0, DAYS)) out.push(`| ${x.day} | ${wd(x.day)} | ${cell(x.name)} | ${duration(x)} | ${cell(x.note)} |`);
       out.push('');
     }
+    if (st.diary?.length) out.push('## Diary (newest first)', '', ...st.diary.slice(0, DAYS).map(x => `- ${x.day}${x.time ? ' ' + x.time : ''} (${x.author}): ${x.text.replace(/\s+/g, ' ')}`), '');
     if (st.food_log.length) food(st, out);
     if (st.body.length) {
       const cols = Object.keys(E.BODY_FIELDS).filter(f => st.body.some(b => b[f] !== null));
@@ -165,6 +167,6 @@ const Feed = (() => {
     const notes = list.filter(s => s.note).map(s => `- ${s.day} (${s.source}): ${s.note}`);
     out.push('', ...(notes.length ? [...notes, ''] : []));
   }
-  return { markdown };
+  return { markdown, sets, duration, mmss, dshort, wd, cell };
 })();
 if (typeof module !== 'undefined') module.exports = Feed;

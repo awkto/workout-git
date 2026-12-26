@@ -9,6 +9,14 @@ helping may not be technical. Do the git work for them, and explain in plain wor
 entered in the app: ask for it, it is usually `<owner>/workout-data`. If it is this repo, the data is
 in `data/`. **Never put data or tokens in a public repo.**
 
+## Reading
+
+The app writes readable files into the data folder. Open only what the question needs: `feed.md` (last 7 days, what is
+next) first, `INDEX.md` for which dates and exercises exist, `log/YYYY/YYYY-MM.md` for days, `progress/YYYY/<exercise>.md`
+for one exercise, `plan.md`, `body.md`, `records.md`. They are rewritten on every save: never edit them, edit the JSON.
+**While the person is training**, `live.md` on the branch `live` has the running session; read it again before every answer.
+Never edit or merge that branch.
+
 ## Data files
 
 One JSON file per kind, in the data folder. A file that does not exist counts as empty. Lists hold
@@ -27,7 +35,7 @@ one record per line; keep it that way so changes stay readable. Weights are kg, 
 - Reuse an exercise's existing name; a new spelling starts a new history.
 
 **sessions.json**: a finished workout: `{"id":1,"day":"…","name":"Full Body A","minutes":50,"note":"…"}`,
-optionally `started` and `finished` (ISO times). `minutes` is training time without long breaks.
+optionally `started` and `finished` (ISO times) and `times` (minutes per group and `break`). `minutes` is training time without long breaks.
 
 **plans.json**: see `docs/starter-plan.json` for the shape. Exactly one plan has `"active": true`.
 - `schedule`: `rotation` (workouts follow each other, `rest_after` rest days) or `weekdays`
@@ -41,6 +49,8 @@ optionally `started` and `finished` (ISO times). `minutes` is training time with
 **body.json**: one record per day: `day` and any of `weight`, `waist`, `body_fat`, `fat_mass`,
 `lean_mass`, `muscle`, `visceral`, `sleep` (hours), `water` (litres), `note`.
 **scans.json**: body scans: `day`, `time`, `source`, `metrics`, `note` (metric names: `SCAN_METRICS` in `docs/engine.js`).
+**diary.json**: thoughts on a day: `day`, `time` (HH:MM, optional), `author` ("me" is the owner), `text`. Words with # are tags.
+**app.json**: the phone app's own settings; leave it alone. Records with an `app` field came from the phone: keep that field.
 **foods.json** / **food_log.json**: foods with nutrition per serving, and servings eaten per day
 (`name` must match a food). **settings.json**: `{"protein_per_kg":1.6}`.
 
@@ -65,7 +75,10 @@ a health condition is a reason to check with a doctor first.
 
 - Plain JavaScript, no build step. Run `npm test`, and look at the page in a phone-sized window.
 - `docs/engine.js` has the rules and totals and must stay free of network and page code.
-  `docs/store.js` saves to GitHub. The other files draw the screens.
+  `docs/store.js` saves to GitHub, `docs/readable.js` writes the readable files. `docs/phone.html` is the phone app (one
+  page with its own style and code), `docs/phone-github.js` connects it to the data. The other files draw the full web page.
+- `android/` wraps `docs/` into an APK: timers, sounds and files in Kotlin, nothing about workouts. It is built by the
+  workflow `android` (Actions, Run workflow) in any fork. App changes reach phones with the APK only after a new build.
 - A new file that the page needs must also be added to `FILES` in `docs/sw.js`, or it won't work offline.
 - If the repo has a `gh-pages` branch, the page is served from it: run `scripts/publish.sh` after pushing
   app changes. Otherwise a push to `main` publishes by itself. Data changes never need publishing.
