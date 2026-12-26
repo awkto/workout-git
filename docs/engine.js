@@ -481,6 +481,11 @@ const Engine = (() => {
       case 'POST foods': case 'PUT foods': return saveFood(db, body, op, id);
       case 'POST food_log': return logFood(db, body, op);
       case 'PUT food_log': return setServings(db, body, id);
+      case 'PUT plan_items': {   // the exercises of one workout; the rest of the plan stays as it is now
+        const plan = clone(getPlans(db).find(p => p.id === id)), d = plan?.days.find(d => lc(d.name) === lc(body.name));
+        if (!d) throw new Missing('that workout is no longer in the plan');
+        d.items = body.items; return savePlan(db, plan, op, id);
+      }
       case 'PUT app_days': return saveAppDay(db, key, body, op);
       case 'PUT diary': return saveDiary(db, key, body, op);
       case 'PUT app': db.app = clone(body); return { ok: true };

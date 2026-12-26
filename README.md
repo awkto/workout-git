@@ -45,6 +45,11 @@ Actions* as the source, and set `repo` in `docs/config.js` to that same repo. On
 published. If your account has no Actions minutes left for private repos, run
 `scripts/publish.sh` after app changes and let Pages deploy from the `gh-pages` branch instead.
 
+## Your own server instead of GitHub
+
+If you have a computer that is always on: `node server/server.js` keeps the data there, no GitHub account or token needed.
+Pick one of the two; the app is the same. See [server/README.md](server/README.md).
+
 ## The Android app
 
 Your fork builds its own APK on GitHub, with your changes in it. Nothing to install on your computer:
@@ -85,6 +90,5 @@ do not touch. Changed the app yourself? Git merges template updates with your ch
 
 No build step and no dependencies. `npm test` runs the tests; `python3 -m http.server -d docs 8000`
 serves the app. `docs/engine.js` holds the rules and totals, `docs/store.js` saves to GitHub.
-`docs/phone.html` is the phone app; `docs/phone-github.js` connects it to the data and is the one file to replace for
-another backend, such as your own server.
+`docs/phone.html` is the phone app; `docs/phone-store.js` connects it to the data and turns the app's calls into changes for it.
 Chart.js (MIT) is included in `docs/vendor`.

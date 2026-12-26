@@ -3,10 +3,10 @@ const test = require('node:test'), assert = require('node:assert/strict'), path 
 const docs = f => path.join(__dirname, '..', 'docs', f);
 function phone() {
   const mem = new Map(), ls = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
-  for (const f of ['store.js', 'phone-github.js']) delete require.cache[docs(f)];
+  for (const f of ['store.js', 'phone-store.js']) delete require.cache[docs(f)];
   globalThis.localStorage = ls; globalThis.Engine = require(docs('engine.js')); globalThis.Feed = require(docs('feed.js')); globalThis.Readable = require(docs('readable.js'));
   const store = require(docs('store.js')); globalThis.Store = store;
-  const src = require('fs').readFileSync(docs('phone-github.js'), 'utf8'), Backend = new Function('Store', src + ';return Backend')(store);
+  const src = require('fs').readFileSync(docs('phone-store.js'), 'utf8'), Backend = new Function('Store', src + ';return Backend')(store);
   const on = f => (...a) => { globalThis.localStorage = ls; return f(...a); };
   return { store, http: on(Backend.http), sync: on(store.sync), connect: on(store.connect), get: on(() => Backend.http('GET', '/api/app')) };
 }

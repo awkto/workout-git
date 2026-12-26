@@ -3,7 +3,7 @@
      PUT/DELETE /api/app/days/<id>    one finished gym day          PUT/DELETE /api/app/diary/<id>   one diary entry
      PUT /api/app/plan                the exercises of one workout  PUT /api/app/state/settings      the app's own settings
      PUT /api/app/state/live          the session running now       GET /api/app                     everything the phone needs
-   Every change is kept on the phone first and sent to GitHub by store.js. To use your own server instead, replace this file. */
+   Every change is kept on the phone first; store.js sends it to GitHub or to your server. */
 const Backend = (() => {
   // the gym days this phone logged: {id: how their records looked when they were saved}
   const own = () => Store.get('phoneDays') || {}, keep = o => Store.set('phoneDays', o);
@@ -28,15 +28,12 @@ const Backend = (() => {
     }
     if (kind === 'diary') return Store.request(m, '/api/diary/' + key, body);
     if (kind === 'plan') {
-      const plan = Engine.getPlans(Store.db()).find(p => p.id === body.plan_id), d = plan?.days.find(d => d.name.toLowerCase() === String(body.name).toLowerCase());
-      if (!d) throw Object.assign(new Error('that workout is no longer in the plan'), { status: 404 });
-      d.items = body.items;
-      Store.request('PUT', '/api/plans/' + plan.id, plan);
+      Store.request('PUT', '/api/plan_items/' + body.plan_id, { name: body.name, items: body.items });
       return { ok: true };
     }
     if (key === 'settings') return Store.request('PUT', '/api/app', body);
     if (key === 'live') {
-      if (Store.info().mode === 'github' && Store.cfg().live !== false) { liveText = Readable.live(Engine.state(Store.db(), today()), body, Store.db().app, Date.now()); pushLive(); }
+      if (Store.info().remote && Store.cfg().live !== false) { liveText = Readable.live(Engine.state(Store.db(), today()), body, Store.db().app, Date.now()); pushLive(); }
       return { ok: true };
     }
     await Store.sync();

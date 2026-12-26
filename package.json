@@ -1,5 +1,9 @@
 {
   "name": "workout-git",
   "private": true,
-  "scripts": { "test": "node --test --test-force-exit test/engine.test.js test/store.test.js test/phone.test.js", "check": "node scripts/check-data.js" }
+  "scripts": {
+    "test": "node --test --test-force-exit test/engine.test.js test/store.test.js test/phone.test.js test/server.test.js",
+    "check": "node scripts/check-data.js",
+    "server": "node server/server.js"
+  }
 }

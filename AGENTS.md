@@ -76,7 +76,9 @@ a health condition is a reason to check with a doctor first.
 - Plain JavaScript, no build step. Run `npm test`, and look at the page in a phone-sized window.
 - `docs/engine.js` has the rules and totals and must stay free of network and page code.
   `docs/store.js` saves to GitHub, `docs/readable.js` writes the readable files. `docs/phone.html` is the phone app (one
-  page with its own style and code), `docs/phone-github.js` connects it to the data. The other files draw the full web page.
+  page with its own style and code), `docs/phone-store.js` connects it to the data. The other files draw the full web page.
+- `server/server.js` is the optional own server: the same rules and files without GitHub. `store.js` sends the same queue of
+  changes to either. The plan for syncing a server with GitHub, and its safety rules, are in `server/README.md`.
 - `android/` wraps `docs/` into an APK: timers, sounds and files in Kotlin, nothing about workouts. It is built by the
   workflow `android` (Actions, Run workflow) in any fork. App changes reach phones with the APK only after a new build.
 - A new file that the page needs must also be added to `FILES` in `docs/sw.js`, or it won't work offline.

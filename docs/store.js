@@ -1,7 +1,6 @@
 'use strict';
-/* Saves the data as JSON files in a GitHub repo.
-   Every change is applied on this device at once and put in a queue; the queue is committed to GitHub in the
-   background. Offline, changes wait in the queue. If the repo changed meanwhile (another phone, an assistant),
+/* Saves the data as JSON files, in a GitHub repo or on your own server (server/server.js): one of the two.
+   Every change is applied on this device at once and put in a queue; the queue is sent in the background. Offline, changes wait in the queue. If the data changed there meanwhile (another phone, an assistant),
    the newest files are fetched and the queued changes are applied on top of them. */
 const Store = (() => {
   const API = 'https://api.github.com';
@@ -10,12 +9,12 @@ const Store = (() => {
   const get = k => { try { return JSON.parse(localStorage.getItem(PREFIX + k)); } catch { return null; } };
   const set = (k, v) => { if (v == null) localStorage.removeItem(PREFIX + k); else localStorage.setItem(PREFIX + k, JSON.stringify(v)); };
   const cfg = () => ({ branch: 'main', dir: 'data', ...(globalThis.APP_CONFIG || {}), ...(get('conn') || {}) });
-  const listeners = new Set();
+  const listeners = new Set(), remote = () => ['github', 'server'].includes(get('mode'));
   let status = { state: 'idle', message: '' }, timer = null, running = null, delay = 0, view = null;
 
   function setStatus(state, message = '') { status = { state, message }; emit('status'); }
   function emit(kind) { for (const f of listeners) f(kind); }
-  const info = () => ({ ...status, pending: (get('queue') || []).length, repo: cfg().repo, mode: get('mode') });
+  const info = () => ({ ...status, pending: (get('queue') || []).length, repo: cfg().repo, server: cfg().server, mode: get('mode'), remote: remote(), place: get('mode') === 'server' ? 'your server' : 'GitHub' });
 
   /* ---------- the data on this device ---------- */
   // base = the files as last seen on GitHub: {head, shas: {file: blob sha}, db}
@@ -49,6 +48,33 @@ const Store = (() => {
     emit('status');
     schedule(4000);
     return res;
+  }
+
+  /* ---------- your own server ---------- */
+  async function srv(method, path, body, conn = cfg()) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
+    try {
+      const r = await fetch(conn.server + path, { method, cache: 'no-store', signal: ctl.signal, body: body ? JSON.stringify(body) : undefined, headers: { authorization: 'Bearer ' + conn.token, ...(body ? { 'content-type': 'application/json' } : {}) } });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) throw new GitHubError(r.status === 200 ? 404 : r.status, j?.error || `The server answered ${r.status}.`);
+      return j;
+    } finally { clearTimeout(t); }
+  }
+  async function syncServer() {
+    for (let i = 0; i < 5; i++) {
+      const b = base(), ops = (get('queue') || []).slice(0, 500), c = cfg();
+      // look before sending: a server that lost its data folder must not empty this phone
+      const now = await srv('GET', '/api/store?rev=' + encodeURIComponent(b.head || ''), null, c);
+      if (b.head && now.rev.split(':')[0] !== b.head.split(':')[0]) throw new Error('This server has a different data folder than before. Nothing was changed on this phone. If that is intended, connect to it again.');
+      const r = ops.length ? await srv('POST', '/api/ops', { ops }, c) : now, done = new Set(ops.map(o => o.id));
+      if (r.db) set('base', { head: r.rev, shas: {}, db: Engine.normalise(r.db) });
+      if (ops.length) set('queue', (get('queue') || []).filter(o => !done.has(o.id)));
+      view = null;
+      const dropped = (r.dropped || []).map(d => ({ op: ops.find(o => o.id === d.id), why: d.why }));
+      if (now.db || dropped.length) emit('data');
+      if (dropped.length) emit({ dropped });
+      if (!(get('queue') || []).length) return;
+    }
   }
 
   /* ---------- GitHub ---------- */
@@ -97,6 +123,7 @@ const Store = (() => {
       if (t === 'app_days') return del ? 'delete a gym day' : `${b.sessions?.[0]?.name || 'workout'} ${b.day}`;
       if (t === 'app') return 'app settings';
       if (t === 'entries') return del ? 'delete entry' : `${b.exercise} ${b.day}`;
+      if (t === 'plan_items') return `plan: ${b.name}`;
       if (t === 'plans') return del ? 'delete plan' : `plan: ${b.name}`;
       if (t === 'sessions') return del ? 'delete workout record' : `finish ${b.name} ${b.day}`;
       return `${del ? 'delete ' : ''}${t.replace('_', ' ')} ${b.name || b.day || k || ''}`.trim();
@@ -131,6 +158,7 @@ const Store = (() => {
   }
   // the session that is running, on the branch "live": always one commit, never merged
   async function pushLive(text) {
+    if (get('mode') === 'server') return srv('PUT', '/api/live', { text });
     const c = cfg(), tree = await gh('POST', `/repos/${c.repo}/git/trees`, { tree: [{ path: 'live.md', mode: '100644', type: 'blob', content: text }] }, c);
     const { sha } = await gh('POST', `/repos/${c.repo}/git/commits`, { message: 'live session', tree: tree.sha, parents: [] }, c);
     try { await gh('PATCH', `/repos/${c.repo}/git/refs/heads/live`, { sha, force: true }, c); } catch (e) {
@@ -155,7 +183,10 @@ const Store = (() => {
         set('sent', null);
       }
       const moved = head !== b.head;
-      if (moved) { b = (await pull(c, head, b)).base; set('base', b); view = null; emit('data'); }
+      if (moved) {
+        const got = await pull(c, head, b);
+        if (!got.found && !isEmpty(b.db)) throw new Error(`The folder "${c.dir}" is gone from ${c.repo}. Nothing was changed on this phone. Bring it back from the repo's history on GitHub.`);
+        b = got.base; set('base', b); view = null; emit('data'); }
       const ops = get('queue') || [];
       if (!ops.length && !(moved && globalThis.Readable)) return;
       const { db, dropped } = replay(Engine.clone(b.db), ops);
@@ -190,18 +221,19 @@ const Store = (() => {
     throw new Error('GitHub is busy: trying again soon.');
   }
 
+  const syncAny = () => get('mode') === 'server' ? syncServer() : syncOnce();
   function schedule(ms) {
-    if (get('mode') !== 'github') return;
+    if (!remote()) return;
     clearTimeout(timer); timer = setTimeout(() => sync(), ms);
   }
   // one sync at a time, across tabs too
   function sync() {
-    if (get('mode') !== 'github') return Promise.resolve();
+    if (!remote()) return Promise.resolve();
     clearTimeout(timer);
     return running ||= (async () => {
       setStatus('saving');
       try {
-        if (globalThis.navigator?.locks) await navigator.locks.request(PREFIX + 'sync', syncOnce); else await syncOnce();
+        if (globalThis.navigator?.locks) await navigator.locks.request(PREFIX + 'sync', syncAny); else await syncAny();
         delay = 0; setStatus('ok');
         if ((get('queue') || []).length) schedule(500);
       } catch (e) {
@@ -212,7 +244,8 @@ const Store = (() => {
       } finally { running = null; }
     })();
   }
-  function explain(e) {
+  function explain(e, server = get('mode') === 'server') {
+    if (server) return e.status === 401 ? 'The server does not accept this key.' : e.status === 404 ? 'There is no workout server at this address.' : e.message;
     if (e.status === 401) return 'GitHub no longer accepts the token. It may have expired: make a new one and paste it here.';
     if (e.status === 403 && /rate limit/i.test(e.message)) return 'GitHub asks to slow down. Trying again in a few minutes.';
     if (e.status === 403) return "The token can't save to this repo. It needs the permission Contents: Read and write.";
@@ -222,7 +255,26 @@ const Store = (() => {
 
   /* ---------- setup ---------- */
   // checks the repo and token, then loads the data (or creates it from the starter plan)
-  async function connect({ repo, token }) {
+  // the data comes along to an empty place: what was logged while trying the app out, or what was saved elsewhere before
+  const isEmpty = db => Engine.TABLES.every(t => !Array.isArray(db[t]) || !db[t].length);
+  async function connectServer({ server, token }) {
+    server = String(server || '').trim().replace(/\/+$/, ''); token = String(token || '').trim();
+    if (server && !/^https?:\/\//.test(server)) server = 'https://' + server;
+    if (!server) throw new Error('Enter the address of the server.');
+    if (!token) throw new Error('Paste the key.');
+    try {
+      const got = await srv('GET', '/api/store', null, { server, token }), before = get('conn'), queue = get('queue') || [], same = get('mode') === 'server' && before?.server === server;
+      if (!got.rev || !got.db) throw new GitHubError(404, '');
+      if (queue.length && !same) throw new Error(`There are ${queue.length} changes not sent yet. Sync them first.`);
+      const mine = get('mode') ? current() : null;
+      set('conn', { server, token }); set('base', { head: got.rev, shas: {}, db: Engine.normalise(got.db) }); set('mode', 'server'); set('sent', null); view = null;
+      if (isEmpty(got.db)) await seed(mine);
+    } catch (e) { throw new Error(e instanceof TypeError || e.name === 'AbortError' ? `Can't reach ${server}. Is the address right, with https, and is the server running?` : explain(e, true)); }
+    await sync();
+    emit('data');
+  }
+  async function connect({ repo, token, server }) {
+    if (server) return connectServer({ server, token });
     repo = String(repo || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, ''); token = String(token || '').trim();
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Write the repo as owner/name, for example sam/workout-data.');
     if (!token) throw new Error('Paste the token.');
@@ -239,12 +291,11 @@ const Store = (() => {
       const got = await pull(c, head, { shas: {}, db: Engine.emptyDb() });
       const before = get('conn'), queue = get('queue') || [];
       // changes still waiting for a different repo, or made while trying the app out, don't follow along
-      if (queue.length && before?.repo && before.repo !== repo) throw new Error(`There are ${queue.length} unsaved changes for ${before.repo}. Reconnect to that repo first.`);
-      const local = get('mode') === 'local' ? base().db : null;
+      if (queue.length && (before?.server || before?.repo && before.repo !== repo)) throw new Error(`There are ${queue.length} unsaved changes for ${before.server || before.repo}. Reconnect there first.`);
+      const local = get('mode') ? current() : null;
       set('conn', { repo, token }); set('base', got.base); set('mode', 'github'); view = null;
-      const empty = Engine.TABLES.every(t => !Array.isArray(got.base.db[t]) || !got.base.db[t].length);
-      if (empty) await seed(local);
-    } catch (e) { throw new Error(explain(e)); }
+      if (isEmpty(got.base.db)) await seed(local);
+    } catch (e) { throw new Error(explain(e, false)); }
     await sync();
     emit('data');
   }
@@ -255,7 +306,7 @@ const Store = (() => {
   // first plan for an empty repo; what was logged while trying the app without GitHub comes along
   async function seed(local) {
     const ops = [], add = (path, body, at) => ops.push({ method: 'POST', path, body, id: nextId(), at: at || localTime() });
-    const src = local || { ...Engine.emptyDb(), plans: await starterPlans() };
+    const src = local && !isEmpty(local) ? local : { ...Engine.emptyDb(), plans: await starterPlans() };
     for (const p of src.plans) add('plans', p);
     const days = {};   // gym days from the phone app stay together
     for (const t of ['entries', 'sessions']) for (const r of src[t]) if (r.app) ((days[r.app] ||= { day: r.day, entries: [], sessions: [] })[t]).push(r);
@@ -277,7 +328,7 @@ const Store = (() => {
   }
   function disconnect() { for (const k of ['conn', 'base', 'queue', 'sent', 'mode']) set(k, null); view = null; clearTimeout(timer); }
   // a link that sets up another phone; the part after # never reaches a server
-  const setupLink = () => { const { repo, token } = cfg(); return location.href.split('#')[0] + '#setup=' + encodeURIComponent(toB64(JSON.stringify({ repo, token }))); };
+  const setupLink = () => { const { repo, token, server } = cfg(), own = get('mode') === 'server'; return (own ? server + '/phone.html' : location.href.split('#')[0]) + '#setup=' + encodeURIComponent(toB64(JSON.stringify(own ? { server, token } : { repo, token }))); };
   function readSetupLink() {
     const m = location.hash.match(/^#setup=(.+)$/);
     if (!m) return null;
