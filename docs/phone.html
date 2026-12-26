@@ -230,7 +230,7 @@ function change(l,fn,snack=true){if(ptr<log.length-1){log.push({l:'Undid back to
 function load(s){const c=D.active&&copy(D.active.c),gt=D.active&&copy(D.active.gt||{}),gre=D.active?.gre,id=D.active?.id,st=D.set;D=JSON.parse(s);D.set=st;seed(D);withBase();if(D.active){if(id==D.active.id&&!load.clock){D.active.c=c;D.active.gt=gt;D.active.gre=gre}const r=D.active.rest;if(r&&r.left==null&&r.end<Date.now())D.active.rest=null;D.active.work=null}load.clock=false;fixPage()}
 function fixPage(){const g=ui.page;if(g?.k=='run'&&(g.src=='rp'?!A()?.items.some(i=>i.id==g.id):!ui.runv))ui.page=null;else if(g&&(g.k=='session'&&!D.hist.some(h=>h.id==g.id)||(g.k=='workout'||g.k=='edit')&&!D.wk.some(w=>w.id==g.id)||g.k=='ex'&&!D.ex[g.id]))ui.page=null;if(g?.k=='enter'&&!D.draft)ui.page=null;if(!D.active)ui.full=false}
 const clocky=l=>/clock|break|Break|Paused|Resumed|started over|call/i.test(l);
-let snT;function say(t,a){ui.snack={t,a};clearTimeout(snT);snT=setTimeout(()=>{ui.snack=null;draw()},a?6000:2200)}
+let snT;function say(t,a){ui.snack={t,a};clearTimeout(snT);snT=setTimeout(()=>{ui.snack=null;draw()},a=='late'?20000:a?6000:2200)}
 function bin(kind,label,data,where){D.trash.unshift({id:uid(),kind,label,data,where,at:Date.now()})}
 
 /* ---------- workout logic ---------- */
@@ -305,7 +305,7 @@ function toHist(a){const c=a.c,items=a.items.map(i=>({id:i.id,ex:i.ex,g:gOf(i),b
 
 /* ---------- sound ---------- */
 let ac,fired=new Set;const SND=['Bell','Beeps','Wood block','Low gong'];
-function audio(){if(NA)return;try{ac??=new(window.AudioContext||window.webkitAudioContext)();if(ac.state=='suspended')ac.resume();if(navigator.audioSession)navigator.audioSession.type=D.set.music=='lower'?'transient':'ambient'}catch{}}
+function audio(){if(NA)return;try{ac??=new(window.AudioContext||window.webkitAudioContext)();if(ac.state!='running')ac.resume().catch(()=>{})/* an iPhone calls it 'interrupted' after a lock */;if(navigator.audioSession)navigator.audioSession.type=D.set.music=='lower'?'transient':'ambient'}catch{}}
 function tone(f,t,d,g,type='sine'){const o=ac.createOscillator(),v=ac.createGain(),T=ac.currentTime+t;o.type=type;o.frequency.value=f;v.gain.setValueAtTime(0,T);v.gain.linearRampToValueAtTime(g,T+.006);v.gain.exponentialRampToValueAtTime(.0001,T+d);o.connect(v).connect(ac.destination);o.start(T);o.stop(T+d+.05)}
 function ding(small){if(NA)return NA.ding(JSON.stringify({snd:D.set.snd,vol:D.set.vol,music:D.set.music,vib:D.set.vib&&!small,small:!!small}));const s=D.set;if(s.vib&&!small)try{navigator.vibrate?.([200,90,200])}catch{}if(s.snd=='Off')return;audio();if(!ac)return;const g=s.vol/100*.6;if(!g)return;try{
  if(small)return tone(880,0,.12,g*.5);
@@ -498,7 +498,7 @@ function draw(){if(g?.ax){late=true;return}document.querySelectorAll('#app [data
   h=!Store.info().mode?vSetup():pg?.k=='workout'&&w?vWk(w):pg?.k=='edit'&&w?vEdit(w):pg?.k=='day'?vDay(pg.id)||(ui.page=null,ui.tab=='hist'?vHist():vHome()):pg?.k=='session'?vSess(D.hist.find(x=>x.id==pg.id)):pg?.k=='run'?vRun(pg)||(ui.page=null,vHome()):pg?.k=='enter'&&D.draft?vEnter(D.draft):pg?.k=='lib'?vLib():pg?.k=='ex'&&D.ex[pg.id]?vEx(D.ex[pg.id]):{home:vHome,plans:vPlans,hist:vHist,lib:vLib}[ui.tab]();
   if(Store.info().mode)h+=vMini()+`<nav class="tabs">${[['home','Today','home'],['plans','Workouts','list'],['hist','History','cal']].map(([k,t,i])=>`<button data-a="tab" data-v="${k}" aria-current="${ui.tab==k}">${ic(i)}${t}</button>`).join('')}</nav>`}
  if(ui.sheet){const [t,b]=SH[ui.sheet.k](ui.sheet);h+=`<button class="dim" data-a="close" aria-label="Close" tabindex="-1"></button><div class="sheet" role="dialog" aria-label="${esc(t)}">${top(t,ib('x','close','Close'))}<div class="in">${b}</div></div>`}
- if(ui.snack)h+=`<div class="snack" role="status" style="${ui.sheet?'top:12px':full?'bottom:74px':'bottom:'+(A()&&D.set.mini=='bar'||!A()&&D.day&&ui.tab!='home'?112:56)+'px'}"><span>${esc(ui.snack.t)}</span>${ui.snack.a?`<button data-a="undo">Undo</button>`:''}</div>`;
+ if(ui.snack)h+=`<div class="snack" role="status" style="${ui.sheet?'top:12px':full?'bottom:74px':'bottom:'+(A()&&D.set.mini=='bar'||!A()&&D.day&&ui.tab!='home'?112:56)+'px'}"><span>${esc(ui.snack.t)}</span>${ui.snack.a?`<button data-a="${ui.snack.a=='late'?'late':'undo'}">${ui.snack.a=='late'?'Start set now':'Undo'}</button>`:''}</div>`;
  app.innerHTML=h;
  const sk=ui.sheet?ui.sheet.k+(ui.sheet.no||''):'';if(sk!=lastSheet)keep.in=[0,0];
  document.querySelectorAll('#app [data-keep],#app .in').forEach(e=>{const k=keep[e.dataset.keep||'in'];if(k){e.scrollTop=k[0];e.scrollLeft=k[1]}});
@@ -512,7 +512,8 @@ function nat(){if(!NA)return;const a=A(),d=D.day,x=a&&cur(),t=a&&tmr(a),q=a&&run
  const o={on:!!d,title:!d?'':d.p?'On a break':q?E(q.ex).name:x?E(x.it.ex).name+(fullX(x.it)?', done':`, set ${a.pos[1]+1} of ${x.it.sets.length}`):'Gym day',text:!d?'':d.p?'All clocks stopped':q?(gRun(a)==gOf(q)?'Running':'Run paused'):t?t.l:'',
   end:!d?.p&&r&&r.left==null?r.end:0,total:r?.total||0,flow:!!(r?.f&&s.flow&&x?.s&&!x.s.done),up:d?.p?d.p:!d||d.p?0:q?(gRun(a)==gOf(q)?Date.now()-runE(a,q)*1e3:0):w?.on?w.from-w.acc:0,snd:s.snd,vol:s.vol,music:s.music,vib:s.vib,warn:s.warn,count:s.count,go:s.go};
  o.end=Math.round(o.end);o.up=Math.round(o.up/1e3)*1e3;const j=JSON.stringify(o);if(j!=natL){natL=j;NA.timer(j)}}
-function flow(a){const r=a?.rest,x=r&&r.f&&D.set.flow&&r.left==null&&!a.c.pausedAt&&r.end<=Date.now()&&cur();if(!x||!x.s||x.s.done)return;if(Date.now()-r.end<3000&&!fired.has('go')){fired.add('go');if(D.set.go&&!NA)ding()}gFor(a,x.it,true);a.rest=null;a.work={from:r.end,acc:0,on:true};save()}
+/* the next set starts by itself when the rest ends. A web page sleeps while the screen is locked: on waking, the set counts from when the rest really ended, and we say so */
+function flow(a){const r=a?.rest,x=r&&r.f&&D.set.flow&&r.left==null&&!a.c.pausedAt&&r.end<=Date.now()&&cur();if(!x||!x.s||x.s.done)return;if(Date.now()-r.end<3000&&!fired.has('go')){fired.add('go');if(D.set.go&&!NA)ding()}gFor(a,x.it,true);a.rest=null;a.work={from:r.end,acc:0,on:true};save();const late=Date.now()-r.end;if(!NA&&late>5e3){say(`Rest ended ${mmss(late/1e3)} ago`,'late');setTimeout(draw)}}
 const typing=()=>/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)&&document.activeElement.type!='range';
 function tick(){flow(A());nat();const a=A(),T=(k,v)=>app.querySelectorAll(`[data-t=${k}]`).forEach(e=>{if(e.textContent!==v)e.textContent=v});T('day',mmss(dayS()));if(D.day?.p)T('brk',mmss((Date.now()-D.day.p)/1e3));if(!a)return;{const q=runOn(a);if(q)T('run',mmss(runE(a,q)))}T('train',mmss(trainS(a.c)));T('gall',mmss(gAll(a)));app.querySelectorAll('[data-g]').forEach(e=>{const v=mmss(gS(a,e.dataset.g));if(e.textContent!=v)e.textContent=v});T('total',mmss((Date.now()-a.c.start)/1e3));
  const t=tmr(a),el=app.querySelector('[data-tm]');T('tm',t.t);if(el&&el.dataset.tm!=t.k&&!g?.ax&&!typing()){setTimeout(draw)}
@@ -617,6 +618,7 @@ const ACT={
  gadj:v=>{const [g,m]=v.split('|'),a=A(),n=+m*6e4;if(-n>gS(a,g)*1000-runS(a,g)*1000)return say('That is more than the clock shows');change(`${n<0?'Took':'Added'} ${Math.abs(m)} min ${n<0?'off':'to'} the ${g} clock`,()=>{(a.gt[g]??={acc:0,from:null}).acc+=n})},
  greset:g=>{const a=A();change(`Reset the ${g} clock`,()=>{const on=gRun(a)==g,o=a.items.find(i=>i.id==a.run?.id);if(o){o.sec=exS(a,o);a.run=null}a.gt[g]={acc:0,from:null,man:true};if(a.gre==g)a.gre=null;if(on)a.work=null})},
  toplan:()=>{const a=A(),i=a.items[a.pos[0]],w=W(a.wk);close();if(!w)return say('This workout has no plan');change(`Added ${E(i.ex).name} to ${w.name}`,()=>w.items.push({id:uid(),ex:i.ex,g:defG(i.ex),n:i.sets.length,lo:i.lo,hi:i.hi,rest:i.rest,link:false}))},
+ late:()=>{ACT.tstart();ui.snack=null},
  tstart:()=>{const a=A();if(a.c.pausedAt)resume();a.rest=null;gFor(a,cur()?.it,true);a.work={from:Date.now(),acc:0,on:true}},
  trest:()=>{const a=A();if(a.c.pausedAt)resume();a.work=null;setRest(cur()?.it.rest||60)},
  tpause:()=>{const a=A(),r=a.rest,w=a.work,n=Date.now();if(a.c.pausedAt)return ACT.resume();if(r){if(r.left!=null){r.end=n+r.left*1e3;r.left=null}else r.left=Math.max(0,restLeft(r))}else if(w){if(w.on){w.acc+=n-w.from;w.on=false}else{w.from=n;w.on=true}}},
@@ -754,7 +756,7 @@ for(const k of['clearex','rmex','later','lnka','addset']){const f=ACT[k];ACT[k]=
 {const f=SH.exmenu;SH.exmenu=u=>{const a=A(),i=looking();if(i==null)return f(u);const p=a.pos;a.pos=[i,0];const o=f(u);a.pos=p;return o}}
 {const f=SH.note;SH.note=u=>{const a=A(),i=looking();if(i==null)return f(u);const p=a.pos;a.pos=[i,0];const o=f(u);a.pos=p;return o}}
 {const f=SH.reset;SH.reset=u=>{const a=A(),i=looking();if(i==null)return f(u);const p=a.pos;a.pos=[i,0];const o=f(u);a.pos=p;return o}}
-draw();setInterval(tick,250);withBase();LINK&&(!ios||inApp||Store.info().mode)?connect(LINK.repo,LINK.token):sync();setInterval(()=>{if(pend()||Date.now()-(SY.at||0)>6e5)sync()},6e4);document.addEventListener('visibilitychange',()=>{if(!document.hidden){draw();sync()}});
+draw();setInterval(tick,250);withBase();LINK&&(!ios||inApp||Store.info().mode)?connect(LINK.repo,LINK.token):sync();setInterval(()=>{if(pend()||Date.now()-(SY.at||0)>6e5)sync()},6e4);document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(ac)audio();draw();sync()}});
 if(!NA&&navigator.wakeLock){let lock=null,busy=false;const awake=async()=>{const want=D.day&&!D.day.p&&!document.hidden;if(busy)return;busy=true;try{if(want&&!lock){lock=await navigator.wakeLock.request('screen');lock.onrelease=()=>lock=null}else if(!want&&lock)await lock.release()}catch{}busy=false};setInterval(awake,3000);document.addEventListener('visibilitychange',awake)}
 if(!NA&&'serviceWorker'in navigator&&location.protocol=='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 window.__back=()=>{flush();if(ui.sheet)close();else if(ui.full)ACT.tolist();else if(ui.page)ACT.back();else if(ui.tab!='home')ui.tab='home';else return false;save();draw();return true};

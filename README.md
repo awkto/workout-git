@@ -36,7 +36,7 @@ An AI coding assistant can do steps 1 to 3 for you: point it at this repo and
    - **iPhone:** open `https://<you>.github.io/workout-git/phone.html` in Safari, tap Share, *Add to Home Screen*, and open it
      from there. Paste the setup link (on a connected device: Settings, Saving, *Copy setup link*) or the repo and token.
      Do this inside the home screen app: it has its own storage. A web page can't ding with the screen locked, so the app
-     keeps the screen on during a session.
+     keeps the screen on during a session. If it does get locked, the timers catch up when you open it again.
    - **Android:** the same page works, or install the APK, see below.
 
 With a paid GitHub plan, one private repo can hold both the app and the data, because Pages also

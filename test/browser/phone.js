@@ -15,7 +15,14 @@ t=await text();ok('connected: starter plan',/Full Body A/.test(t)&&/Start gym da
 await c('startday');await w(200);t=await text();ok('gym day running',/Leg Press/.test(t),t);
 const start=await g(()=>[...document.querySelectorAll('#app [data-a]')].map(e=>e.dataset.a+'|'+e.dataset.v).join(' '));if(/startw/.test(start))await c('startw');await w(200);await c('go','0');await w(200);await c('step','cur|kg|1');await c('log');await w(5500);
 ok('live file while training',/## Now: Leg Press/.test(gh.live()?.text||'')&&/Set 1: /.test(gh.live().text),gh.live());await p.screenshot({path:'3.png'});
-await g(()=>{__t.D.active.rest=null});await c('log');await w(100);await g(()=>{__t.D.active.rest=null});await c('log');await w(200);
+// the screen was locked during a rest: the page sleeps, or iOS closes it; both catch up
+const work=()=>g(()=>Math.round((Date.now()-(__t.D.active.work?.from||0))/1000));
+await g(()=>{__t.D.active.rest.end-=5*6e4});await w(700);t=await text();ok('woken: rest ended a while ago',/Rest ended \d:\d\d ago/.test(t)&&/Start set now/.test(t),t);const s1=await work();ok('set counts from the real end of the rest',s1>150&&s1<300,s1);await p.screenshot({path:'6.png'});
+await c('late');await w(300);ok('start set now',(await work())<3&&!/Rest ended/.test(await text()),await work());
+await c('log');await w(300);// closed while resting, opened again 5 minutes later
+await p.goto('about:blank');await p.goto('http://127.0.0.1:5990/icon.svg');const moved=await g(()=>{let n=0;for(const k of Object.keys(localStorage)){const v=localStorage[k];try{const o=JSON.parse(v);if(o?.D?.active?.rest){o.D.active.rest.end-=3e5;localStorage[k]=JSON.stringify(o);n++}}catch{}}return n});
+await p.goto('http://127.0.0.1:5990/phone.html');await w(1200);t=await text();ok('closed by the phone: caught up after opening',moved==1&&/Rest ended \d:\d\d ago/.test(t)&&(await work())>150,[moved,t]);await c('go','0');await w(200);
+await g(()=>{__t.D.active.rest=null});await c('log');await w(200);
 await g(()=>{__t.D.day.start-=36e5});if(await g(()=>!!document.querySelector('#app [data-a=tolist]')))await c('tolist');await w(100);await c('sheet','daymenu');await w(80);await c('sheet','endday');await w(100);await c('endday');await g(()=>__t.sync());await w(1200);
 const e=J('entries');ok('finished session on GitHub',e.length==1&&e[0].exercise=='Leg Press'&&e[0].reps.length==3&&e[0].app&&J('sessions').length==1,[e,J('sessions')]);
 ok('readable files',/Leg Press/.test(gh.read('data/feed.md')||'')&&!!gh.read('data/INDEX.md'));await w(4500);ok('live says it is over',/no session running/.test(gh.live().text),gh.live());ok('up to date',(await g(()=>__t.pend()))==0&&!(await g(()=>__t.SY.err)),await g(()=>__t.SY.err));
