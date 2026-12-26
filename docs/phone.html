@@ -168,7 +168,11 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--app);-webkit-tap
 .sy{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mut);padding:12px 2px 10px}.sy::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--rest);flex:none}.sy.w::before{background:var(--hold)}
 .ro1{min-height:36px;padding:0 11px;display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;font-weight:600}
 #phone{padding-top:env(safe-area-inset-top)}.tabs{padding-bottom:env(safe-area-inset-bottom)}
-</style></head><body>
+</style><script>
+/* browsers from before 2024 don't know light-dark(): give them the plain colour for the phone's current mode */
+if(!CSS.supports('color','light-dark(#000,#fff)')){const st=document.querySelector('style'),css=st.textContent,dark=matchMedia('(prefers-color-scheme: dark)'),
+ set=()=>{st.textContent=css.replace(/light-dark\(((?:[^(),]|\([^()]*\))+),((?:[^()]|\([^()]*\))+)\)/g,(_,l,d)=>dark.matches?d:l)};set();dark.addEventListener('change',set)}
+</script></head><body>
 <main id="stage"><div id="phone"><div id="app"></div></div></main>
 <script src="config.js"></script><script src="engine.js"></script><script src="feed.js"></script><script src="readable.js"></script><script src="store.js"></script><script src="phone-github.js"></script>
 <script>
