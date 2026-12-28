@@ -112,6 +112,8 @@ const Feed = (() => {
       for (const x of st.sessions.slice(0, DAYS)) out.push(`| ${x.day} | ${wd(x.day)} | ${cell(x.name)} | ${duration(x)} | ${cell(x.note)} |`);
       out.push('');
     }
+    if (st.skips?.length) out.push('## Skipped sets and exercises (newest first)', '', 'Planned, but not done that day; the reason is optional.', '', ...st.skips.slice(0, DAYS).map(x => `- ${x.day} ${x.session}: ${E.fmtSkip(x)}`), '');
+    if (st.alternates?.length) out.push('## Machines that can stand in', '', 'When the usual one is busy. The plan itself stays the same.', '', '| Exercise in the plan | Usual | Alternates |', rule(3), ...st.alternates.map(a => `| ${cell(a.exercise)} | ${cell(a.usual || a.exercise)} | ${cell(a.alternates.join(', ')) || '–'} |`), '');
     if (st.diary?.length) out.push('## Diary (newest first)', '', ...st.diary.slice(0, DAYS).map(x => `- ${x.day}${x.time ? ' ' + x.time : ''} (${x.author}): ${x.text.replace(/\s+/g, ' ')}`), '');
     if (st.food_log.length) food(st, out);
     if (st.body.length) {
@@ -126,7 +128,7 @@ const Feed = (() => {
     out.push(`## Entries, last ${DAYS} days (${recent.length} of ${st.entries.length} total, newest first)`, '');
     if (recent.length) {
       out.push('| Date | Day | Workout | Exercise | Sets (kg × reps, or runs) | RIR per set | Rest after each set | Total reps | Volume kg | Note |', rule(10));
-      for (const e of recent) out.push(`| ${e.day} | ${wd(e.day)} | ${cell(e.session || '–')} | ${e.exercise} | ${sets(e)} | ${e.rir.map(x => x ?? '–').join(', ') || '–'} | `
+      for (const e of recent) out.push(`| ${e.day} | ${wd(e.day)} | ${cell(e.session || '–')} | ${e.exercise}${e.instead_of ? ` (instead of ${cell(e.instead_of)})` : ''} | ${sets(e)} | ${e.rir.map(x => x ?? '–').join(', ') || '–'} | `
         + `${e.rest.map(x => x === null ? '–' : mmss(x)).join(', ') || '–'} | ${e.km ? '–' : e.total} | ${e.volume ? g(e.volume) : '–'} | ${cell(e.note)} |`);
     } else out.push('No entries yet.');
     const others = st.plans.filter(p => !p.active);

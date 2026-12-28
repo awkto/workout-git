@@ -245,7 +245,7 @@ function renderEntries() {
     const notes = recs.filter(r => r.note).map(r => esc(r.note)).join(' · ');
     return `<div class="daycard"><div class="dhead"><span class="ddate"><b>${dow(d)}</b> ${short(d)}</span><span class="dsess">${esc(sess)}${mins ? `<span>${mins} min</span>` : ''}${vol ? `<span>${Math.round(vol).toLocaleString()} kg</span>` : ''}</span></div>
       ${notes ? `<div class="dnote muted small">${notes}</div>` : ''}
-      ${[...es].reverse().map(e => `<div class="dline"><b>${esc(e.exercise)}</b><span class="muted">${esc(kgSets(e))}${e.rir?.some(x => x != null) ? ` · RIR ${perSetText(e.rir)}` : ''}${e.rest?.some(x => x != null) ? ` · rest ${e.rest.map(r => r == null ? '–' : mmss2(r)).join(', ')}` : ''}</span></div>`).join('')}</div>`;
+      ${[...es].reverse().map(e => `<div class="dline"><b>${esc(e.exercise)}</b>${e.instead_of ? `<span class="muted">instead of ${esc(e.instead_of)}</span>` : ''}<span class="muted">${esc(kgSets(e))}${e.rir?.some(x => x != null) ? ` · RIR ${perSetText(e.rir)}` : ''}${e.rest?.some(x => x != null) ? ` · rest ${e.rest.map(r => r == null ? '–' : mmss2(r)).join(', ')}` : ''}</span></div>`).join('')}${(S.skips || []).filter(k => k.day === d).map(k => `<div class="dline muted"><b>${esc(k.exercise)}</b><span>skipped ${k.skipped} of ${k.planned} sets${k.reason ? ' · ' + esc(k.reason) : ''}</span></div>`).join('')}</div>`;
   }).join('') || '<div class="empty">Nothing logged yet.</div>';
 }
 

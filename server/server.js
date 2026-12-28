@@ -6,12 +6,13 @@
    version. The rules are the app's own (docs/engine.js). See server/README.md.
      GET  /api/store?rev=R   {rev, db}, without db when R is the newest
      POST /api/ops           {ops} -> {prev, rev, db, dropped}: changes from a phone's queue; one that is sent twice counts once
-     PUT  /api/live          the running session as text, kept as live.md
+     GET  /api/live          {sha, text} of live.json, the running session with one row per set
+     PUT  /api/live          {json, md, seen}: 409 when live.json is no longer the version "seen"; md is kept as live.md, for reading
    Every call needs the key: "Authorization: Bearer <key>". */
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), zlib = require('zlib'), os = require('os');
 const DOCS = path.join(__dirname, '..', 'docs'), Engine = require(path.join(DOCS, 'engine.js')), Readable = require(path.join(DOCS, 'readable.js'));
-const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png', ttf: 'font/ttf', txt: 'text/plain' };
-const ROUTES = ['entries', 'plans', 'plan_items', 'sessions', 'body', 'scans', 'foods', 'food_log', 'app_days', 'diary', 'app', 'settings', 'schedule', 'plan_goal'];
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', webmanifest: 'application/manifest+json', webp: 'image/webp', svg: 'image/svg+xml', png: 'image/png', ttf: 'font/ttf', txt: 'text/plain' };
+const ROUTES = ['entries', 'plans', 'plan_items', 'sessions', 'body', 'scans', 'foods', 'food_log', 'app_days', 'diary', 'app', 'settings', 'schedule', 'plan_goal', 'skips', 'alternates'];
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 
 /* ---------- the data folder ---------- */
@@ -79,7 +80,12 @@ function open(dir) {
   }
   load(); readable(db);
   return {
-    get: r => { load(); return r === rev() ? { rev: r } : { rev: rev(), db }; }, apply, live: text => write(at('live.md'), text),
+    get: r => { load(); return r === rev() ? { rev: r } : { rev: rev(), db }; }, apply, 
+    live() { const text = read(at('live.json'), ''); return { text, sha: text && crypto.createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex') }; },
+    putLive({ json, md, seen }) {
+      if (json != null) { const now = this.live(); if (now.sha !== (seen || '') && now.text !== json) throw fail(409, 'The live file changed meanwhile.'); write(at('live.json'), json); }
+      write(at('live.md'), md);
+    },
     newDay: () => { load(); if (day !== new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10)) readable(db); },
     key() { const f = path.join(own, 'key'); let k = read(f)?.trim(); if (!k) write(f, (k = crypto.randomBytes(24).toString('base64url')) + '\n'); return k; },
   };
@@ -103,11 +109,13 @@ function serve({ dir, key }) {
       if (u.pathname.startsWith('/api/')) {
         if (!allowed(req)) throw fail(401, 'wrong key');
         if (route === 'GET /api/store') return send(200, data.get(u.searchParams.get('rev')));
+        if (route === 'GET /api/live') return send(200, data.live());
         if (!['POST /api/ops', 'PUT /api/live'].includes(route)) throw fail(404, 'not found');
         const parts = []; let n = 0; for await (const c of req) { if ((n += c.length) > 2e7) throw fail(413, 'too much at once'); parts.push(c); }
         let body; try { body = JSON.parse(Buffer.concat(parts).toString()); } catch { throw fail(400, 'bad request'); }
         if (route === 'POST /api/ops') return send(200, data.apply(body?.ops));
-        data.live(String(body?.text || '').slice(0, 1e5)); return send(200, { ok: true });
+        if (String(body?.json || '').length > 1e6) throw fail(413, 'too much at once');
+        data.putLive({ json: body?.json == null ? null : String(body.json), md: String(body?.md ?? body?.text ?? '').slice(0, 1e5), seen: body?.seen }); return send(200, { ok: true });
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw fail(404, 'not found');
       const f = path.join(DOCS, path.normalize(decodeURIComponent(u.pathname)), u.pathname.endsWith('/') ? 'index.html' : '');

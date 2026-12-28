@@ -1,7 +1,7 @@
 /* Drives phone.html in a real browser against the fake GitHub. Needs puppeteer-core and Chrome, so it is not part of npm test. */
 const http=require('http'),fs=require('fs'),path=require('path'),R=path.join(__dirname,'../../'),fake=require(R+'test/fake-github.js'),bt={launch:()=>require('puppeteer-core').launch({executablePath:process.env.CHROME})};
 setTimeout(()=>{console.log('WATCHDOG');process.exit(3)},80000);let gh=fake({empty:true});
-const T={html:'text/html',js:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml',png:'image/png',ttf:'font/ttf'};
+const T={html:'text/html',webp:'image/webp',js:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml',png:'image/png',ttf:'font/ttf'};
 http.createServer((q,r)=>{const u=q.url;if(u.startsWith('/gh/')){let b='';q.on('data',d=>b+=d);q.on('end',async()=>{try{const x=await gh.fetch('https://api.github.com'+u.slice(3),{method:q.method,body:b||undefined});r.writeHead(x.status,{'content-type':'application/json'});r.end(await x.text())}catch{r.destroy()}});return}
  const f=path.join(R,'docs',decodeURIComponent(u.split('?')[0]));if(!fs.existsSync(f)||fs.statSync(f).isDirectory()){r.writeHead(404);return r.end()}r.writeHead(200,{'content-type':T[f.split('.').pop()]||'text/plain'});r.end(fs.readFileSync(f))}).listen(5990);
 (async()=>{const b=await bt.launch(),errs=[];const w=ms=>new Promise(r=>setTimeout(r,ms));let f=0;const ok=(n,c,x)=>{if(!c)f++;console.log(c?'ok  ':'FAIL',n,c?'':JSON.stringify(x)?.slice(0,900))};
@@ -28,7 +28,7 @@ const e=J('entries');ok('finished session on GitHub',e.length==1&&e[0].exercise=
 ok('readable files',/Leg Press/.test(gh.read('data/feed.md')||'')&&!!gh.read('data/INDEX.md'));await w(4500);ok('live says it is over',/no session running/.test(gh.live().text),gh.live());ok('up to date',(await g(()=>__t.pend()))==0&&!(await g(()=>__t.SY.err)),await g(()=>__t.SY.err));
 ok('stats today',/Session Stats from Today/.test(await text()),await text());
 await c('tab','hist');await w(80);await c('hseg','list');await w(80);await c('hseg','diary');await w(80);await c('sheet','diary');await w(100);await p.type('#dytext','Felt good #firstday');await c('close');await w(100);await g(()=>__t.sync());await w(900);ok('diary on GitHub',J('diary')[0]?.text=='Felt good #firstday',J('diary'));
-gh.edit('data/entries.json',JSON.stringify(J('entries').map(x=>({...x,note:'fixed by AI'}))));await g(()=>__t.sync());await w(900);ok('assistant edit arrives',await g(()=>__t.D.hist.length==1&&JSON.stringify(__t.D.hist).includes('"ro":1')),await g(()=>__t.D.hist));
+gh.edit('data/entries.json',JSON.stringify(J('entries').map(x=>({...x,note:'fixed by AI'}))));await g(()=>__t.sync());await w(900);ok('assistant edit arrives',await g(()=>__t.D.hist.length==1&&!JSON.stringify(__t.D.hist).includes('"ro":1')&&__t.D.hist[0].items[0].note=='fixed by AI'),await g(()=>__t.D.hist));
 await p.reload();await w(1200);ok('still there after a restart',await g(()=>__t.D.hist.length==1&&__t.D.diary.length==1)&&!/Welcome/.test(await text()));
 await c('sheet','settings');await w(80);await c('sheet','server');await w(100);await p.screenshot({path:'4.png'});const link=await g(()=>Store.setupLink());
 // iPhone: Safari shows what to do; the home screen app takes the pasted link

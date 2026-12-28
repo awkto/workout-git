@@ -20,12 +20,12 @@ const Store = (() => {
   // base = the files as last seen on GitHub: {head, shas: {file: blob sha}, db}
   const base = () => { const b = get('base') || { head: null, shas: {}, db: {} }; return { ...b, db: { ...Engine.emptyDb(), ...b.db } }; };
   function replay(db, ops) {
-    const dropped = [];
+    const dropped = [], clash = [];
     for (const op of ops) {
       const before = Engine.clone(db);
-      try { Engine.apply(db, op); } catch (e) { if (!e.status) throw e; db = before; dropped.push({ op, why: e.message }); }
+      try { clash.push(...Engine.apply(db, op)?.clash || []); } catch (e) { if (!e.status) throw e; db = before; dropped.push({ op, why: e.message }); }
     }
-    return { db, dropped };
+    return { db, dropped, clash };
   }
   const current = () => view ||= replay(base().db, get('queue') || []).db;
   // ids are the time in ms plus three random digits: two phones never pick the same one, and newer records sort later
@@ -122,6 +122,7 @@ const Store = (() => {
       const [t, k] = op.path.split('/'), b = op.body, del = op.method === 'DELETE';
       if (t === 'app_days') return del ? 'delete a gym day' : `${b.sessions?.[0]?.name || 'workout'} ${b.day}`;
       if (t === 'app') return 'app settings';
+      if (t === 'alternates') return `machines for ${b.exercise}`;
       if (t === 'entries') return del ? 'delete entry' : `${b.exercise} ${b.day}`;
       if (t === 'plan_items') return `plan: ${b.name}`;
       if (t === 'plan_goal') return `goal: ${b.goal || 'none'}`;
@@ -158,15 +159,41 @@ const Store = (() => {
       return out;
     } catch (e) { if (e instanceof TypeError && /fetch/i.test(e.message) || e.name === 'AbortError') throw e; console.warn('readable files:', e.message); return []; }
   }
-  // the session that is running, on the branch "live": always one commit, never merged
-  async function pushLive(text) {
-    if (get('mode') === 'server') return srv('PUT', '/api/live', { text });
-    const c = cfg(), tree = await gh('POST', `/repos/${c.repo}/git/trees`, { tree: [{ path: 'live.md', mode: '100644', type: 'blob', content: text }] }, c);
-    const { sha } = await gh('POST', `/repos/${c.repo}/git/commits`, { message: 'live session', tree: tree.sha, parents: [] }, c);
-    try { await gh('PATCH', `/repos/${c.repo}/git/refs/heads/live`, { sha, force: true }, c); } catch (e) {
-      if (e.status !== 404 && e.status !== 422) throw e;
-      await gh('POST', `/repos/${c.repo}/git/refs`, { ref: 'refs/heads/live', sha }, c);
+  /* The running session: live.json (one row per set) and live.md (the same, for reading) on the branch "live", or in the data folder of
+     your own server. The app and an assistant both write live.json, so nothing is ever forced: a write only goes on top of the version
+     that was read. get('live') = {head, sha, text: that version, wrote, mine: what this phone wrote last, trying: a write without an answer yet} */
+  const liveNow = () => ({ head: null, sha: '', text: '', ...(get('live') || {}) });
+  // is commit b newer than a? ahead (yes), behind (no: GitHub answers late sometimes), diverged
+  async function order(c, a, b) { try { return a === b ? 'identical' : (await gh('GET', `/repos/${c.repo}/compare/${a}...${b}`, null, c)).status; } catch (e) { if (e.status !== 404) throw e; return 'diverged'; } }
+  async function liveRead() {
+    const was = liveNow(), t = was.trying, own = { wrote: t?.sha, mine: t?.text }; let v;
+    if (get('mode') === 'server') { const r = await srv('GET', '/api/live'); v = { sha: r.sha || '', text: r.text || '', ...(t?.sha === r.sha ? own : {}) }; } else {
+      const c = cfg(); let head;
+      try { head = (await gh('GET', `/repos/${c.repo}/git/ref/heads/live`, null, c)).object.sha; } catch (e) { if (e.status !== 404) throw e; head = null; }
+      if (!head && was.head && !was.gone) { set('live', { ...was, gone: true }); throw Object.assign(new Error('The branch "live" was not found. Looking again.'), { status: 503 }); }      // once is no proof
+      if (head && was.head && (head === was.head || await order(c, was.head, head) === 'behind')) { if (was.gone) set('live', { ...was, gone: false }); return was; }
+      if (!head) v = { head: null, sha: '', text: '' }; else {
+        const f = (await gh('GET', `/repos/${c.repo}/git/trees/${head}`, null, c)).tree.find(x => x.path === 'live.json');
+        // a write whose answer got lost is still this phone's own, also when somebody wrote on top of it since
+        v = { head, sha: f?.sha || '', text: !f ? '' : f.sha === was.sha ? was.text : fromB64((await gh('GET', `/repos/${c.repo}/git/blobs/${f.sha}`, null, c)).content), ...(t?.commit && ['ahead', 'identical'].includes(await order(c, t.commit, head)) ? own : {}) };
+      }
     }
+    set('live', { ...was, ...v, trying: null, gone: false }); return liveNow();
+  }
+  // seen: the version of live.json this one was made from. Status 409: somebody was faster, read again
+  async function liveWrite(text, md, seen, message) {
+    const faster = () => { throw Object.assign(new Error('The live file changed meanwhile.'), { status: 409 }); }, v = liveNow(), sha = blobSha(text);
+    if (v.sha !== seen && v.text !== text) faster();
+    const done = { sha, text, wrote: sha, mine: text, trying: null };
+    if (get('mode') === 'server') { set('live', { ...v, trying: { sha, text } }); await srv('PUT', '/api/live', { json: text, md, seen: v.sha }); set('live', { ...v, ...done }); return; }
+    const c = cfg(), tree = await gh('POST', `/repos/${c.repo}/git/trees`, { tree: [['live.json', text], ['live.md', md]].map(([path, content]) => ({ path, mode: '100644', type: 'blob', content })) }, c);
+    const head = (await gh('POST', `/repos/${c.repo}/git/commits`, { message, tree: tree.sha, parents: v.head ? [v.head] : [] }, c)).sha;
+    set('live', { ...v, trying: { sha, text, commit: head } });
+    try {
+      if (v.head) await gh('PATCH', `/repos/${c.repo}/git/refs/heads/live`, { sha: head, force: false }, c);
+      else await gh('POST', `/repos/${c.repo}/git/refs`, { ref: 'refs/heads/live', sha: head }, c);
+    } catch (e) { if (e.status !== 409 && e.status !== 422) throw e; set('live', { ...v, trying: null }); faster(); }
+    set('live', { ...v, ...done, head });
   }
 
   async function syncOnce() {
@@ -185,13 +212,19 @@ const Store = (() => {
         set('sent', null);
       }
       const moved = head !== b.head;
+      // an older commit than the one we have: GitHub answers late sometimes. When it stays that way, somebody went back on purpose
+      if (moved && b.head && await order(c, b.head, head) === 'behind') {
+        const t = get('behind'), since = t?.head === head ? t.at : Date.now(); set('behind', { head, at: since });
+        if (Date.now() - since < 12e4) { if (attempt > 1) throw new Error('GitHub gave an old answer: trying again soon.'); await new Promise(r => setTimeout(r, 700 * (attempt + 1))); continue; }
+      }
+      set('behind', null);
       if (moved) {
         const got = await pull(c, head, b);
         if (!got.found && !isEmpty(b.db)) throw new Error(`The folder "${c.dir}" is gone from ${c.repo}. Nothing was changed on this phone. Bring it back from the repo's history on GitHub.`);
         b = got.base; set('base', b); view = null; emit('data'); }
       const ops = get('queue') || [];
       if (!ops.length && !(moved && globalThis.Readable)) return;
-      const { db, dropped } = replay(Engine.clone(b.db), ops);
+      const { db, dropped, clash } = replay(Engine.clone(b.db), ops);
       const changed = Engine.TABLES.filter(t => Engine.serialise(t, db[t]) !== Engine.serialise(t, b.db[t]));
       let next = b;
       let parent = null, texts = [];
@@ -202,7 +235,7 @@ const Store = (() => {
       }
       if (changed.length || texts.length) {
         const tree = await gh('POST', `/repos/${c.repo}/git/trees`, { base_tree: parent.tree.sha, tree: changed.map(t => ({ path: `${c.dir}/${t}.json`, mode: '100644', type: 'blob', content: Engine.serialise(t, db[t]) })).concat(texts) }, c);
-        const commit = await gh('POST', `/repos/${c.repo}/git/commits`, { message: (changed.length ? describe(ops) : 'Readable files') + '\n\n' + MARK, tree: tree.sha, parents: [head] }, c);
+        const commit = await gh('POST', `/repos/${c.repo}/git/commits`, { message: (changed.length ? describe(ops) : 'Readable files') + (clash.length ? '\n\nChanged in the app and elsewhere, the app won:\n' + [...new Set(clash)].slice(0, 30).map(x => '- ' + x).join('\n') : '') + '\n\n' + MARK, tree: tree.sha, parents: [head] }, c);
         set('sent', { commit: commit.sha, parent: head, ids: ops.map(o => o.id) });
         try { await gh('PATCH', `/repos/${c.repo}/git/refs/heads/${c.branch}`, { sha: commit.sha, force: false }, c); } catch (e) {
           if (e.status === 422 || e.status === 409) { set('sent', null); await new Promise(r => setTimeout(r, 300 * (attempt + 1))); continue; }   // someone saved first
@@ -313,10 +346,12 @@ const Store = (() => {
     for (const p of src.plans) { add('plans', p); pid[p.id] = ops.at(-1).id; }
     for (const { id, ...m } of src.schedule) if (!m.plan_id || pid[m.plan_id]) ops.push({ method: 'PUT', path: 'schedule', body: { ...m, ...(m.plan_id ? { plan_id: pid[m.plan_id] } : {}) }, id: nextId(), at: localTime() });
     const days = {};   // gym days from the phone app stay together
-    for (const t of ['entries', 'sessions']) for (const r of src[t]) if (r.app) ((days[r.app] ||= { day: r.day, entries: [], sessions: [] })[t]).push(r);
+    for (const t of ['entries', 'sessions', 'skips']) for (const r of src[t]) if (r.app) ((days[r.app] ||= { day: r.day, entries: [], sessions: [], skips: [] })[t]).push(r);
     for (const [uid, body] of Object.entries(days)) { const op = { method: 'PUT', path: 'app_days/' + uid, body, id: nextId(), at: localTime() }; set('lastId', op.id + 200); ops.push(op); }
     for (const e of src.entries) if (!e.app) add('entries', e, e.created);
     for (const s of src.sessions) if (!s.app) add('sessions', s);
+    for (const k of src.skips) if (!k.app) add('skips', k);
+    for (const a of src.alternates) ops.push({ method: 'PUT', path: 'alternates', body: a, id: nextId(), at: localTime() });
     for (const b of src.body) add('body', b);
     for (const s of src.scans) add('scans', s);
     for (const f of src.foods) add('foods', f);
@@ -330,7 +365,7 @@ const Store = (() => {
     set('mode', 'local'); set('base', { head: null, shas: {}, db: { ...Engine.emptyDb(), plans: Engine.normalise({ plans: await starterPlans() }).plans } });
     view = null; emit('data');
   }
-  function disconnect() { for (const k of ['conn', 'base', 'queue', 'sent', 'mode']) set(k, null); view = null; clearTimeout(timer); }
+  function disconnect() { for (const k of ['conn', 'base', 'queue', 'sent', 'mode', 'live']) set(k, null); view = null; clearTimeout(timer); }
   // a link that sets up another phone; the part after # never reaches a server
   const setupLink = () => { const { repo, token, server } = cfg(), own = get('mode') === 'server'; return (own ? server + '/phone.html' : location.href.split('#')[0]) + '#setup=' + encodeURIComponent(toB64(JSON.stringify(own ? { server, token } : { repo, token }))); };
   function readSetupLink() {
@@ -346,6 +381,6 @@ const Store = (() => {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' || info().pending) sync(); });
     setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 5 * 60e3);
   }
-  return { request, sync, pushLive, blobSha, db: () => Engine.clone(current()), prefix: PREFIX, connect, tryLocally, disconnect, setupLink, readSetupLink, info, get, set, cfg, onChange: f => listeners.add(f) };
+  return { request, sync, liveRead, liveWrite, blobSha, db: () => Engine.clone(current()), prefix: PREFIX, connect, tryLocally, disconnect, setupLink, readSetupLink, info, get, set, cfg, onChange: f => listeners.add(f) };
 })();
 if (typeof module !== 'undefined') module.exports = Store;

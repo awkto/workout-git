@@ -18,14 +18,15 @@ const Readable = (() => {
     if (e.rir.some(x => x != null)) p.push('RIR ' + e.rir.map(x => x ?? '–').join(', '));
     if (rest.length) p.push('rest ' + (new Set(rest).size === 1 ? F.mmss(rest[0]) : rest.map(F.mmss).join(', ')));
     const note = line(e.note).replace(/^kg per hand\.?\s*/, '');
-    return `- ${e.exercise} (#${e.id}): ${p.join('; ')}${note ? '. ' + note : ''}`;
+    return `- ${e.exercise}${e.instead_of ? `, instead of ${line(e.instead_of)}` : ''} (#${e.id}): ${p.join('; ')}${note ? '. ' + note : ''}`;
   }
   function day(d, by) {
-    const out = [`## ${d} ${F.wd(d)}`, ''], ses = by.sessions.get(d) || [], groups = group(by.entries.get(d) || [], e => e.session);
+    const out = [`## ${d} ${F.wd(d)}`, ''], ses = by.sessions.get(d) || [], groups = group(by.entries.get(d) || [], e => e.session), skips = by.skips.get(d) || [];
+    for (const k of skips) if (![...groups.keys()].some(n => n.toLowerCase() === k.session.toLowerCase())) groups.set(k.session, []);
     for (const s of ses) if (!groups.has(s.name)) groups.set(s.name, []);
     for (const [name, es] of groups) {
       const s = ses.find(x => x.name.toLowerCase() === name.toLowerCase());
-      out.push(`**${name || 'Outside a workout'}**${s ? ', ' + F.duration(s) : ''}`, ...es.map(entry), ...(s?.note ? [`- Session note: ${line(s.note)}`] : []), '');
+      out.push(`**${name || 'Outside a workout'}**${s ? ', ' + F.duration(s) : ''}`, ...es.map(entry), ...skips.filter(k => k.session.toLowerCase() === name.toLowerCase()).map(k => `- Skipped: ${line(E.fmtSkip(k))} (#${k.id})`), ...(s?.note ? [`- Session note: ${line(s.note)}`] : []), '');
     }
     for (const b of by.body.get(d) || []) out.push('Body: ' + Object.entries(E.BODY_FIELDS).filter(([k]) => b[k] != null).map(([k, [l, u]]) => `${l.toLowerCase()} ${E.g(b[k])} ${u}`).join(', ') + (b.note ? `. ${line(b.note)}` : ''), '');
     if (by.food_log.get(d)) out.push('Food: ' + by.food_log.get(d).map(f => `${f.name} ×${E.g(f.servings)}`).join(', '), '');
@@ -43,7 +44,7 @@ const Readable = (() => {
     for (const l of F.markdown(st).split('\n')) { if (l.startsWith('## ') || !sec.length) sec.push([]); sec.at(-1).push(l); }
     const pick = (...starts) => starts.flatMap(s => sec.filter(x => x[0].startsWith('## ' + s)).map(x => x.join('\n').trimEnd() + '\n'));
     const up = (a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0) || (a.time || '').localeCompare(b.time || '') || (a.id || 0) - (b.id || 0), by = {};
-    for (const k of ['entries', 'sessions', 'body', 'food_log', 'diary']) by[k] = group([...st[k]].sort(up), r => r.day);
+    for (const k of ['entries', 'sessions', 'body', 'food_log', 'diary', 'skips']) by[k] = group([...st[k]].sort(up), r => r.day);
     const days = [...new Set(Object.values(by).flatMap(m => [...m.keys()]))].sort(), months = group(days, d => d.slice(0, 7));
     for (const [m, ds] of months) out[`log/${m.slice(0, 4)}/${m}.md`] = [`# ${m}`, '', NOTE, UNITS, '', ...ds.flatMap(d => day(d, by)), `End of ${m}.`, ''].join('\n');
 
@@ -60,7 +61,7 @@ const Readable = (() => {
           ...es.map(e => `| ${[e.day, F.cell(e.session || '–'), F.cell(F.sets(e)), ...(kg ? [e.rir.map(x => x ?? '–').join(', ') || '–', e.volume ? E.g(e.volume) : '–', e1rm(e) ? e1rm(e).toFixed(1) : '–'] : [])].join(' | ')} |`), ''].join('\n');
       }
     }
-    out['plan.md'] = ['# Training plan', '', NOTE, '', ...pick('Current plan', 'Other (inactive)')].join('\n');
+    out['plan.md'] = ['# Training plan', '', NOTE, '', ...pick('Current plan', 'Machines that can', 'Other (inactive)')].join('\n');
     out['body.md'] = ['# Body, scans and food', '', NOTE + ' Older days are in `log/`.', '', ...pick('Body measurements', 'Body scans', 'Food and protein')].join('\n');
     out['records.md'] = ['# All-time totals and bests', '', NOTE, '', ...pick('Cardio, all', 'Strength, all')].join('\n');
     const recent = group(st.entries.filter(e => e.session), e => e.session);
@@ -89,29 +90,32 @@ const Readable = (() => {
   function live(st, sent, app, now) {
     const D = sent?.D, stamp = new Date(now).toString().slice(0, 21), hm = t => new Date(t).toString().slice(16, 21);
     if (!D?.day) return `# Live session\n\nStatus: **no session running**, since ${stamp}.\n\nA finished session is on the main branch shortly after: see \`feed.md\`.\n`;
-    const d = D.day, a = D.active, ex = app?.ex || {}, fields = app?.fields || {}, items = a?.items || [], c = {}, done = i => i.sets.filter(s => s.done), grp = i => i.bonus ? 'Bonus' : i.g || 'Weights';
-    const add = (g, s) => { c[g] = (c[g] || 0) + s; }, own = n => ex[n] || {}, cell = s => line(s).replaceAll('|', '/');
-    const name = i => cell(own(i.ex).name || i.ex) + (!own(i.ex).base && (own(i.ex).hand ?? /Dumbbell/.test(own(i.ex).name || i.ex)) ? ' (kg per hand)' : '');
+    const d = D.day, a = D.active, ex = app?.ex || {}, fields = app?.fields || {}, items = a?.items || [], c = {}, done = i => i.sets.filter(s => s.done), off = i => i.sets.filter(s => s.off && !s.done).length, why = x => x.why ? ` (${line(x.why)})` : '', skipped = i => `${off(i)} set${off(i) > 1 ? 's' : ''} skipped${why(i)}`, grp = i => i.bonus ? 'Bonus' : i.g || 'Weights';
+    const add = (g, s) => { c[g] = (c[g] || 0) + s; }, own = n => ex[n] || {}, usual = k => st.alternates.find(a => a.exercise === k)?.usual || k, cell = s => line(s).replaceAll('|', '/');
+    const name = i => cell(own(i.ex).name || i.ex) + (!own(i.ex).base && (own(i.ex).hand ?? /Dumbbell/.test(own(i.ex).name || i.ex)) ? ' (kg per hand)' : '') + (!i.bonus && i.pe && usual(i.pe) !== i.ex ? `, instead of ${cell(own(usual(i.pe)).name || usual(i.pe))}` : '');
     const last = i => { const n = (own(i.ex).name || i.ex).toLowerCase(), day0 = new Date(d.start), t = `${day0.getFullYear()}-${String(day0.getMonth() + 1).padStart(2, '0')}-${String(day0.getDate()).padStart(2, '0')}`, l = st.entries.filter(e => e.exercise.toLowerCase() === n && e.day < t), x = l.filter(e => e.day === l[0].day).reverse(); return x.length ? `${x[0].day}: ${cell(x.map(F.sets).join('; '))}` : 'first time'; };
     for (const h of D.hist || []) for (const [g, s] of Object.entries(h.gs || {})) add(g, s);
     for (const [g, t] of Object.entries(a?.gt || {})) add(g, ((t.acc || 0) + (t.from ? now - t.from : 0)) / 1000);
     for (const i of items) for (const s of done(i)) if (s.v.km) add(grp(i), s.v.time || 0);
     const clocks = Object.entries(c).filter(([, s]) => s >= 30).map(([g, s]) => `${line(g)} ${clock(s)}`).join(', ');
     const out = ['# Live session', '', `Status: **${d.p ? 'on a break' : 'running'}**, as of **${stamp}**. Nothing new for over 20 minutes usually means a long run, a break, or a phone without connection.`, '',
-      'Read only: the app overwrites this file after every set. To correct something, wait until the session is finished and edit the data on the main branch.', '',
+      'This file is for reading; the app rewrites it. To change something in the running session, edit `live.json` next to it (rules: AGENTS.md of the app).', '',
       `**${a ? cell(a.name) : 'Between workouts'}**, gym time ${clock(((d.p || now) - d.start - (d.br || 0) - (d.gap || 0)) / 1000)}, started ${hm(d.start)}.${clocks ? ` ${clocks}.` : ''} Weights are totals, including a machine's base weight.`, ''];
     const [k, n] = a?.pos || [0, 0]; let cur = items[Math.min(k, items.length - 1)];
-    if (cur && done(cur).length === cur.sets.length) cur = null;
+    if (cur && done(cur).length && done(cur).length + off(cur) === cur.sets.length) cur = null;
     if (cur) {
       const s = cur.sets[Math.min(n, cur.sets.length - 1)];
       out.push(`## ${done(cur).length || cur.rt === 'on' || a.work ? 'Now' : 'Next up'}: ${name(cur)}`, '', 'km' in s.v ? `- Run${cur.rt === 'on' ? ', being timed now' : ''}`
         : `- Set ${n + 1} of ${cur.sets.length}, target ${cur.lo}-${cur.hi} ${'reps' in s.v ? 'reps' : 's'}, rest ${F.mmss(cur.rest || 0)} between sets${s.v.kg ? `, weight set to ${s.v.kg} kg` : ''}`,
-      ...cur.sets.flatMap((x, j) => x.done ? [`- Set ${j + 1}: ${setText(x.v, fields)}`] : []), `- Last time, ${last(cur)}`, ...(cur.note ? [`- Note: ${line(cur.note)}`] : []), '');
+      ...cur.sets.flatMap((x, j) => x.done ? [`- Set ${j + 1}: ${setText(x.v, fields)}`] : []), ...(off(cur) ? [`- ${skipped(cur)}`] : []), `- Last time, ${last(cur)}`, ...(cur.note ? [`- Note: ${line(cur.note)}`] : []), '');
     }
-    const row = i => `| ${name(i)}${done(i).length < i.sets.length ? ` (${done(i).length} of ${i.sets.length} sets)` : ''} | ${done(i).map(s => cell(setText(s.v, fields))).join('; ')} | ${last(i)} | ${cell(i.note)} |`;
+    const row = i => `| ${name(i)}${done(i).length < i.sets.length ? ` (${done(i).length} of ${i.sets.length} sets${off(i) ? ', ' + skipped(i) : ''})` : ''} | ${done(i).map(s => cell(setText(s.v, fields))).join('; ')} | ${last(i)} | ${cell(i.note)} |`;
     const rows = [...[...D.hist || []].reverse().flatMap(h => h.items), ...items.filter(i => i !== cur)].filter(i => done(i).length).map(row), todo = items.filter(i => i !== cur && !done(i).length);
     if (rows.length) out.push('## Done', '', '| Exercise | Sets | Last time | Note |', '|---|---|---|---|', ...rows, '');
-    if (todo.length) out.push('## Still to do', '', ...todo.map(i => { const v = i.sets[0]?.v || {}; return `- ${name(i)}: ${'km' in v ? 'run' : `${i.sets.length} x ${i.lo}-${i.hi} ${'reps' in v ? 'reps' : 's'}, rest ${F.mmss(i.rest || 0)}`}${i.skip ? ', **skipped for now**' : ''}`; }), '');
+    if (todo.length) out.push('## Still to do', '', ...todo.map(i => { const v = i.sets[0]?.v || {}; return `- ${name(i)}: ${'km' in v ? 'run' : `${i.sets.length} x ${i.lo}-${i.hi} ${'reps' in v ? 'reps' : 's'}, rest ${F.mmss(i.rest || 0)}`}${i.skip ? `, **skipped**${why(i)}` : ''}`; }), '');
+    const gone = (D.hist || []).flatMap(h => h.sk || []).map(k => `- ${name(k)}: ${k.n} of ${k.of} sets${why(k)}`);
+    if (gone.length) out.push('## Skipped in the workouts already finished today', '', ...gone, '');
+    if (sent.log?.length) out.push('## Changes from live.json', '', ...sent.log.map(x => `- ${x.at} ${x.no ? '**not taken over**, ' : ''}${line(x.t)}`), '');
     const notes = [a?.note, d.note].filter(Boolean).map(x => `- ${line(x)}`);
     if (notes.length) out.push('## Notes', '', ...notes, '');
     return out.join('\n');

@@ -31,7 +31,7 @@ As a service (`/etc/systemd/system/workout.service`):
 ## The data
 
 The folder has the same files as a GitHub data repo (format: [AGENTS.md](../AGENTS.md)), so an AI assistant on that computer
-can read and edit them, also while the server runs. Phones pick changes up at their next sync. `live.md` is the running session.
+can read and edit them, also while the server runs. Phones pick changes up at their next sync. `live.md` and `live.json` are the running session.
 
 - A change is kept on the phone until the server has it; a repeated one counts once.
 - A file that is broken by hand stops saving with a clear message, instead of losing data.
@@ -60,7 +60,7 @@ Rules so that nothing gets wiped:
    otherwise stop and ask which one wins. Never guess, never merge two unrelated logs.
 2. Remember the last commit both sides agreed on. Every sync compares three versions: that one, the server's and the repo's.
    If that commit is gone (rewritten history), treat it as a first sync.
-3. Only add commits on `main`, never force. (`live` is the one branch that is replaced.)
+3. Only add commits, never force.
 4. A data file that is missing or broken in the repo is a mistake to report, not "delete everything". The same for a commit
    that removes more than a handful of records at once: hold it and ask.
 5. Back up before taking anything over.

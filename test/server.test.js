@@ -46,7 +46,7 @@ test('needs the key, and serves only the app', async t => {
 test('files edited by hand reach the phones; a broken file changes nothing', async t => {
   const s = await start(t), a = phone(); await a.connect(s.conn); await a.http('PUT', '/api/app/days/day-1', day()); await a.pull();
   const f = path.join(s.dir, 'entries.json'), l = s.json('entries'); l[0].reps = [12, 11]; fs.writeFileSync(f, JSON.stringify(l));
-  const r = await a.pull(); assert.deepEqual(r.gone, ['day-1']); assert.deepEqual(r.entries[0].reps, [12, 11]); assert.match(s.text('log/2026/2026-01.md'), /40 × 11/);
+  const r = await a.pull(); assert.deepEqual(r.gone, []); assert.deepEqual(s.json('entries')[0].reps, [12, 11]); assert.match(s.text('log/2026/2026-01.md'), /40 × 11/);
   fs.writeFileSync(f, '[{'); a.request('POST', '/api/entries', entry('Row')); await a.sync(); assert.match(a.info().message, /not valid JSON/); assert.equal(a.info().pending, 1); assert.equal(fs.readFileSync(f, 'utf8'), '[{'); assert.deepEqual(names(a), ['Leg Press', 'Row']);
   fs.writeFileSync(f, JSON.stringify(l)); await a.sync(); assert.equal(s.json('entries').length, 2);
 });
@@ -72,7 +72,9 @@ test('editing one workout keeps what someone else changed in the plan meanwhile'
   const n = s.json('plans')[0]; assert.equal(n.days[1].items[0].sets, 9); assert.equal(n.days[0].items[0].sets, 5); assert.equal(n.days[0].items.length, 1);
 });
 test('the running session is kept as live.md', async t => {
-  const s = await start(t), a = phone(); await a.connect(s.conn); await a.http('PUT', '/api/app/state/live', {}); await new Promise(r => setTimeout(r, 80)); assert.match(s.text('live.md'), /no session running/);
+  const s = await start(t), a = phone(); await a.connect(s.conn); const R = [{ id: 'x', status: 'open' }]; await a.http('PUT', '/api/app/state/live', { rows: R, seen: '' }); assert.match(s.text('live.md'), /no session running/); assert.deepEqual(s.json('live'), R);
+  let v = await a.http('GET', '/api/app/live-in'); assert.equal(v.sha, v.wrote); fs.writeFileSync(path.join(s.dir, 'live.json'), '[{"id":"x","status":"done"}]'); await assert.rejects(a.http('PUT', '/api/app/state/live', { rows: [], seen: v.sha }), e => e.code === 409);
+  v = await a.http('GET', '/api/app/live-in'); assert.equal(v.rows[0].status, 'done'); assert.deepEqual(v.mine, R); await a.http('PUT', '/api/app/state/live', { rows: [], seen: v.sha }); assert.deepEqual(s.json('live'), []);
 });
 test('moving from GitHub to a server and back: an empty place gets everything, a used one is never mixed', async t => {
   const s = await start(t), a = phone(); s.gh = fake(); await a.connect({ repo: 'sam/data', token: 't' }); await a.http('PUT', '/api/app/days/day-1', day()); await a.pull();

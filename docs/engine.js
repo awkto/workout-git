@@ -6,7 +6,7 @@ const Engine = (() => {
   class Bad extends Error { constructor(m) { super(m); this.status = 400; } }
   class Missing extends Error { constructor(m = 'not found') { super(m); this.status = 404; } }
 
-  const TABLES = ['entries', 'plans', 'sessions', 'body', 'scans', 'foods', 'food_log', 'diary', 'schedule', 'settings', 'app'];
+  const TABLES = ['entries', 'plans', 'sessions', 'body', 'scans', 'foods', 'food_log', 'diary', 'schedule', 'skips', 'alternates', 'settings', 'app'];
   const OBJECTS = ['settings', 'app'];   // one object instead of a list. app: the phone app's own settings
   const SCHEDULES = ['weekdays', 'rotation'], WEEK_MODES = ['calendar', 'cycles'], UNITS = ['reps', 'sec', 'min', 'km'];
   // per-set lists besides reps/weights/rir: [label, whole number?, max]
@@ -188,7 +188,7 @@ const Engine = (() => {
   }
 
   /* ---------- the db ---------- */
-  function emptyDb() { return { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], diary: [], schedule: [], settings: {}, app: {} }; }
+  function emptyDb() { return { entries: [], plans: [], sessions: [], body: [], scans: [], foods: [], food_log: [], diary: [], schedule: [], skips: [], alternates: [], settings: {}, app: {} }; }
   const clone = x => JSON.parse(JSON.stringify(x));
 
   // Files may be edited by hand or by an assistant: fill in ids that are missing or used twice.
@@ -197,7 +197,8 @@ const Engine = (() => {
     for (const t of TABLES) {
       if (OBJECTS.includes(t)) { if (!out[t] || typeof out[t] !== 'object' || Array.isArray(out[t])) throw new Error(`${t}.json must be an object`); continue; }
       if (!Array.isArray(out[t])) throw new Error(`${t}.json must be a list`);
-      if (t === 'body' || t === 'scans') continue;
+      if (['body', 'scans', 'alternates'].includes(t)) continue;
+      if (DAY.includes(t)) for (const r of out[t]) if (r && 'ref' in r && !refOk(t, r.ref)) delete r.ref;       // a broken one is no use: the name counts then
       const seen = new Set();
       let max = out[t].reduce((m, r) => Number.isInteger(r?.id) ? Math.max(m, r.id) : m, 0);
       for (const r of out[t]) { if (!Number.isInteger(r.id) || seen.has(r.id)) r.id = ++max; seen.add(r.id); }
@@ -246,7 +247,10 @@ const Engine = (() => {
     cardio.spd_lo.forEach((lo, i) => { const hi = cardio.spd_hi[i]; if (lo != null && hi != null && lo > hi) throw new Bad(`set ${i + 1}: min speed is above max speed`); });
     const rec = { id: old ? old.id : ctx.id, day, session: squash(body.session, 60), exercise, reps };
     for (const [k, v] of Object.entries({ weights, rir, ...cardio, splits })) if (v.length) rec[k] = v;
+    const io = has(body, 'instead_of') || !old ? body.instead_of : old.instead_of;     // the exercise of the plan this one was done for
+    if (io && lc(canonExercise(db, io)) !== lc(exercise)) rec.instead_of = canonExercise(db, io);
     if (old?.app) rec.app = old.app;
+    if (old?.ref) rec.ref = old.ref;
     rec.note = text(body.note, 500);
     rec.created = old?.created || ctx.at;
     if (old) db.entries[db.entries.indexOf(old)] = rec; else put(db.entries, rec);
@@ -413,17 +417,130 @@ const Engine = (() => {
   /* ---------- the phone app ---------- */
   const uidOk = u => { if (!/^[A-Za-z0-9_-]{2,60}$/.test(u || '')) throw new Bad('bad id'); return u; };
   // one gym day from the phone. Sending it again replaces it, and its records keep their ids
-  function saveAppDay(db, uid, body, ctx) {
-    uidOk(uid);
-    const day = parseDay(body.day), ids = {};
-    for (const t of ['entries', 'sessions']) { ids[t] = db[t].filter(r => r.app === uid).map(r => r.id); db[t] = db[t].filter(r => r.app !== uid); }
-    let n = 0;
-    const id = t => ids[t].shift() ?? ctx.id + n++;
-    for (const e of body.entries || []) { const r = saveEntry(db, { ...e, day }, { ...ctx, id: id('entries') }); db.entries.find(x => x.id === r.id).app = uid; }
-    for (const s of body.sessions || []) { const r = saveSession(db, { ...s, day }, { ...ctx, id: id('sessions') }); db.sessions.find(x => x.id === r.id).app = uid; }
+  // sets, or a whole exercise, that were planned for a workout and not done
+  const skipRow = r => ({ id: r.id, day: r.day, session: r.session || '', exercise: r.exercise, skipped: r.skipped, planned: r.planned || r.skipped, reason: r.reason || '' });
+  function saveSkip(db, body, ctx, id) {
+    const day = parseDay(body.day), session = squash(body.session, 60), old = id != null ? db.skips.find(r => r.id === id) : null;
+    if (id != null && !old) throw new Missing();
+    if (!session) throw new Bad('session is required');
+    const skipped = Math.trunc(num(body.skipped, 'skipped sets', 1, 100)), planned = Math.trunc(num(body.planned || skipped, 'planned sets', 1, 100));
+    if (skipped > planned) throw new Bad('more sets skipped than planned');
+    const rec = { id: old ? old.id : ctx.id, day, session, exercise: canonExercise(db, body.exercise), skipped, planned, reason: squash(body.reason, 200), ...(old?.app ? { app: old.app, ref: old.ref } : {}) };
+    if (old) db.skips[db.skips.indexOf(old)] = rec; else put(db.skips, rec);
+    return skipRow(rec);
+  }
+  // 'Plank, all 3 sets (sore)'
+  const fmtSkip = x => `${x.exercise}, ${x.planned > 1 ? (x.skipped >= x.planned ? `all ${x.planned}` : `${x.skipped} of ${x.planned}`) + ' sets' : 'not done'}${x.reason ? ` (${squash(x.reason, 200)})` : ''}`;
+  // the machines for one exercise of the plan: the usual one and what can replace it. Nothing given = no list
+  const altRow = r => ({ exercise: r.exercise, usual: r.usual || '', alternates: r.alternates || [] });
+  function saveAlternates(db, body) {
+    const exercise = canonExercise(db, body.exercise), names = [], given = body.alternates || [];
+    let usual = body.usual ? canonExercise(db, body.usual) : '';
+    if (lc(usual) === lc(exercise)) usual = '';
+    if (!Array.isArray(given) || given.length > 20 || given.some(n => typeof n !== 'string')) throw new Bad('alternates must be a list of at most 20 exercise names');
+    for (const x of given) { const n = canonExercise(db, x); if (lc(n) !== lc(usual || exercise) && !names.some(y => lc(y) === lc(n))) names.push(n); }
+    db.alternates = db.alternates.filter(r => lc(r.exercise) !== lc(exercise));
+    if (usual || names.length) { db.alternates.push({ exercise, usual, alternates: names }); db.alternates.sort((a, b) => cmp(lc(a.exercise), lc(b.exercise))); }
     return { ok: true };
   }
-  function dropAppDay(db, uid) { for (const t of ['entries', 'sessions']) db[t] = db[t].filter(r => r.app !== uid); return { ok: true }; }
+
+  /* ---------- gym days from the phone ----------
+     A day is saved as rows with "app" (its id) and "ref" (what the row came from on the phone). body.was = these rows as the phone saw
+     them last: what was changed elsewhere since stays, and where both changed the same thing the phone wins. */
+  const DAY = ['entries', 'sessions', 'skips'];
+  const none = v => v == null || v === '' || Array.isArray(v) && v.every(x => x == null), val = v => none(v) ? 'null' : JSON.stringify(v);
+  const NOT = ['id', 'app', 'ref', 'created'], tidy = r => JSON.stringify(Object.keys(r).sort().filter(k => !NOT.includes(k) && !none(r[k])).map(k => [k, r[k]]));
+  const str = x => typeof x === 'string' && !!x, refOk = (t, r) => Array.isArray(r) && r.length > 0 && JSON.stringify(r).length < 5000 && (t === 'sessions' ? r.every(str) : str(r[0]) && str(r[1]) && (t === 'skips' || Array.isArray(r[2]) && r[2].length > 0 && r[2].every(str)));
+  const sameRef = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1] && (!a[2] || !b[2] || a[2].some(x => b[2].includes(x))), rowName = (r, t) => lc(t === 'sessions' ? r.name : r.exercise);
+  // take the row that is the same record as r out of the list: the same ref, or the same name when one of them has no ref
+  function takeRow(list, r, t) {
+    const hit = x => t === 'sessions' ? !!x.ref?.some(y => r.ref?.includes(y)) : sameRef(x.ref, r.ref);
+    let i = list.findIndex(hit); if (i < 0) i = list.findIndex(x => rowName(x, t) === rowName(r, t) && !(r.ref && x.ref));
+    return i < 0 ? null : list.splice(i, 1)[0];
+  }
+  // [[index in old or null, index in new]]: which set is which. Not in it = removed. By the ids of the sets when both have them,
+  // else by position, else (another number of sets) by what is in them
+  function align(a, b) {
+    const ids = r => { const l = r.ref?.[2]; return Array.isArray(l) && l.length === r.reps.length && new Set(l).size === l.length ? l : null; }, p = ids(a), q = ids(b);
+    if (p && q && q.some(x => p.includes(x))) return q.map((x, j) => [p.includes(x) ? p.indexOf(x) : null, j]);
+    const key = (r, i) => JSON.stringify(['reps', 'weights', 'rir', 'dist'].map(k => r[k]?.[i] ?? null)), x = a.reps.map((_, i) => key(a, i)), y = b.reps.map((_, i) => key(b, i));
+    if (x.length === y.length) return x.map((_, i) => [i, i]);
+    const T = Array.from({ length: x.length + 1 }, () => Array(y.length + 1).fill(0));      // longest common part
+    for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) T[i][j] = x[i] === y[j] ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
+    const out = []; let i = 0, j = 0, free = [];
+    while (j < y.length) {
+      if (i < x.length && x[i] === y[j]) { out.push([i++, j++]); free = []; }
+      else if (i < x.length && T[i + 1][j] >= T[i][j + 1]) free.push(i++);
+      else out.push([free.length ? free.shift() : null, j++]);
+    }
+    return out;
+  }
+  // three versions of a record: b = what both started from, cur = in the data now, r = from the phone. null = nothing left of it
+  function mergeRow(t, b, cur, r, clash) {
+    if (tidy(cur) === tidy(b)) return r;
+    if (tidy(r) === tidy(b)) return { ...cur, ref: cur.ref || r.ref };
+    const lost = (k, c, m) => clash.push(`${r.day} ${r.exercise || r.name}, ${k}: ${c} was refused, the app has ${m}`), out = { ...r };
+    const pick = (x, y, z, k) => val(y) === val(x) || val(y) === val(z) ? z : val(z) === val(x) ? y : (lost(k, val(y), val(z)), z);
+    const keys = [...new Set([b, cur, r].flatMap(Object.keys))].filter(k => !NOT.includes(k)), lists = r.reps ? keys.filter(k => [b, cur, r].some(x => Array.isArray(x[k]))) : [];
+    for (const k of keys) if (!lists.includes(k)) { const v = pick(b[k], cur[k], r[k], k); if (v === undefined) delete out[k]; else out[k] = v; }
+    if (r.reps) {
+      const set = (x, i) => Object.fromEntries(lists.map(k => [k, x[k]?.[i] ?? null])), now = align(b, cur), at = new Map(now.filter(x => x[0] !== null)), sets = [];
+      for (const [i, j] of align(b, r)) {
+        const z = set(r, j); if (i === null) { sets.push(z); continue; }
+        const x = set(b, i);
+        if (!at.has(i)) { if (JSON.stringify(x) !== JSON.stringify(z)) { lost(`set ${j + 1}`, 'removing it', 'changed it'); sets.push(z); } continue; }
+        const y = set(cur, at.get(i)); sets.push(Object.fromEntries(lists.map(k => [k, pick(x[k], y[k], z[k], `set ${j + 1} ${k}`) ?? null])));
+      }
+      for (const [i, j] of now) if (i === null) sets.splice(Math.min(j, sets.length), 0, set(cur, j));       // added elsewhere
+      if (!sets.length) return null;
+      for (const k of lists) { const l = sets.map(x => x[k]); if (k !== 'reps' && none(l)) delete out[k]; else out[k] = l; }
+    }
+    if (t === 'skips' && out.skipped > out.planned) { lost('sets', `${cur.skipped} of ${cur.planned}`, `${r.skipped} of ${r.planned}`); out.skipped = r.skipped; out.planned = r.planned; }
+    return out;
+  }
+  // the same sets, written down twice? Heart rate may be missing on one side
+  const twice = (a, b) => ['reps', 'weights', 'dist'].every(k => val(a[k]) === val(b[k])) && ['hr_avg', 'hr_max'].every(k => none(a[k]) || none(b[k]) || val(a[k]) === val(b[k]));
+  /* body.took: the phone has just taken over what was changed elsewhere (body.was = the rows as they were then), and only writes down which
+     set is which. body.joined = [[ref, id]]: rows somebody added that are part of the phone's copy now */
+  function saveAppDay(db, uid, body, ctx) {
+    uidOk(uid);
+    const day = parseDay(body.day), was = body.was, clash = [], joined = [...(body.joined || [])];
+    let n = 0;
+    for (const t of DAY) {
+      if (!body[t] && t === 'skips') continue;        // an app that doesn't know skips leaves them alone
+      const mine = db[t].filter(r => r.app === uid), before = [...(was?.[t] || [])], add = [];
+      db[t] = db[t].filter(r => r.app !== uid);
+      for (const x of body[t] || []) {
+        const id = ctx.id + n++, row = { ...x, day }, saved = t === 'entries' ? saveEntry(db, row, { ...ctx, id }) : t === 'skips' ? saveSkip(db, row, { ...ctx, id }) : saveSession(db, row, { ...ctx, id });
+        let rec = { ...db[t].find(r => r.id === saved.id), ...(refOk(t, x.ref) ? { ref: x.ref } : {}) }, cur = null; db[t] = db[t].filter(r => r.id !== saved.id);
+        const k = t === 'sessions' ? -1 : joined.findIndex(j => sameRef(j[0], rec.ref));
+        if (k >= 0) {
+          const from = joined.splice(k, 1)[0][1], own = mine.findIndex(r => r.id === from);
+          cur = own >= 0 ? mine.splice(own, 1)[0] : db[t].find(r => !r.app && r.id === from) || null; if (cur && own < 0) db[t] = db[t].filter(r => r.id !== from);
+        }
+        const b = takeRow(before, rec, t); cur ||= takeRow(mine, rec, t);
+        if (b && !cur && (body.took || tidy(b) === tidy(rec))) continue;       // deleted elsewhere, and not changed here since
+        if (body.took) { if (cur && cur.reps?.length === rec.reps?.length) rec = { ...cur, ...(t === 'sessions' ? {} : { session: rec.session }), ref: rec.ref }; }
+        else if (b && cur) { rec = mergeRow(t, b, cur, rec, clash); if (!rec) continue; }
+        if (!cur && t !== 'sessions') {       // the same exercise written into the data by somebody else while the workout was running
+          cur = db[t].find(r => !r.app && r.day === day && lc(r.session) === lc(rec.session) && lc(r.exercise) === lc(rec.exercise) && (t === 'skips' || twice(r, rec))) || null;
+          if (cur) { const c = cur; db[t] = db[t].filter(r => r !== c); }
+        }
+        add.push({ ...rec, id: cur?.id ?? rec.id, ...(cur?.created ? { created: cur.created } : {}), app: uid });
+      }
+      // deleted on the phone, but changed or added elsewhere: it stays, and the phone takes it over
+      if (was) for (const r of mine) { const b = takeRow(before, r, t); if (!b || tidy(b) !== tidy(r)) add.push(r); }
+      for (const r of add) put(db[t], r);
+    }
+    return { ok: true, clash };
+  }
+  // the rows of one gym day, as they are in the data; with a body: as that would be saved on its own
+  function dayRows(db, uid, body) {
+    if (body) { db = { ...clone(db), skips: [], sessions: [] }; db.entries = db.entries.filter(r => r.app !== uid && r.day !== body.day); saveAppDay(db, uid, { ...body, was: null, joined: null }, { id: 1, at: '' }); }
+    return Object.fromEntries(DAY.map(t => [t, db[t].filter(r => r.app === uid).sort((a, b) => a.id - b.id).map(({ app, created, ...r }) => clone(r))]));
+  }
+
+  function dropAppDay(db, uid) { for (const t of DAY) db[t] = db[t].filter(r => r.app !== uid); return { ok: true }; }
   const diaryUid = r => r.app || 'g' + r.id;
   function saveDiary(db, uid, body, ctx) {
     uidOk(uid);
@@ -495,7 +612,7 @@ const Engine = (() => {
       if (table === 'app_days') return dropAppDay(db, uidOk(key));
       if (table === 'plans') db.schedule = db.schedule.filter(m => m.plan_id !== +key);
       if (table === 'diary') return drop(db.diary, r => diaryUid(r) === key);
-      if (['entries', 'plans', 'sessions', 'foods', 'food_log'].includes(table)) return drop(db[table], r => r.id === +key);
+      if (['entries', 'plans', 'sessions', 'foods', 'food_log', 'skips'].includes(table)) return drop(db[table], r => r.id === +key);
       throw new Missing();
     }
     const id = m === 'PUT' ? +key : null;
@@ -519,6 +636,8 @@ const Engine = (() => {
         for (const d of plan.days) if (has(body.weekdays || {}, d.name)) d.weekday = body.weekdays[d.name];
         return savePlan(db, { ...plan, goal: body.goal, fixed_days: body.fixed_days }, op, id);
       }
+      case 'POST skips': case 'PUT skips': return saveSkip(db, body, op, id);
+      case 'PUT alternates': return saveAlternates(db, body);
       case 'PUT schedule': return saveSchedule(db, body, op);
       case 'PUT app_days': return saveAppDay(db, key, body, op);
       case 'PUT diary': return saveDiary(db, key, body, op);
@@ -543,7 +662,7 @@ const Engine = (() => {
     };
     for (const k of Object.keys(CARDIO)) out[k] = r[k] || [];
     out.km = dist.length ? round(dist.reduce((a, d) => a + (d || 0), 0), 2) : null;
-    return { ...out, splits: r.splits || [], session: r.session || '', note: r.note || '' };
+    return { ...out, splits: r.splits || [], session: r.session || '', instead_of: r.instead_of || '', note: r.note || '' };
   }
   const newest = (a, b) => cmp(b.day, a.day) || b.id - a.id;
   function getPlans(db) {
@@ -719,6 +838,7 @@ const Engine = (() => {
     return clone({
       entries, plans, body, sessions: db.sessions.map(sessionRow).sort(newest), scans: db.scans.map(scanRow).sort((a, b) => cmp(b.day, a.day)),
       scan_metrics: SCAN_METRICS.map(({ hi, ...m }) => m), foods, food_log: [...db.food_log].sort((a, b) => cmp(b.day, a.day) || a.id - b.id), settings,
+      skips: db.skips.map(skipRow).sort((a, b) => cmp(b.day, a.day) || a.id - b.id), alternates: db.alternates.map(altRow),
       diary: db.diary.map(r => ({ id: r.id, uid: diaryUid(r), day: r.day, time: r.time || '', author: r.author || 'me', text: r.text || '', tags: [...new Set([...(r.text || '').matchAll(/(?:^|[^\w&])#(\w[\w-]*)/g)].map(m => m[1].toLowerCase()))] })).sort((a, b) => cmp(b.day, a.day) || cmp(b.time, a.time) || b.id - a.id),
       protein_target: { per_kg: settings.protein_per_kg, kg, grams: round(settings.protein_per_kg * (kg || FALLBACK_KG)) },
       schedule: marksOf(db, plans.find(p => p.active)), summary: summary(entries, plans, today, marksOf(db, plans.find(p => p.active))),
@@ -728,6 +848,6 @@ const Engine = (() => {
   // like printf %g: up to 6 significant digits, no trailing zeros
   function g(x, digits = 6) { return String(Number(Number(x).toPrecision(digits))); }
 
-  return { apply, state, cycles, coming, cycleLen, hasDays, pastCycles, handRule, diaryUid, getPlans, emptyDb, normalise, serialise, clone, round, g, addDays, monday, TABLES, SCAN_METRICS, BODY_FIELDS, NUTRIENTS, FALLBACK_KG, Bad, Missing };
+  return { apply, state, cycles, coming, cycleLen, hasDays, pastCycles, handRule, diaryUid, getPlans, dayRows, takeRow, align, tidy, fmtSkip, emptyDb, normalise, serialise, clone, round, g, addDays, monday, TABLES, SCAN_METRICS, BODY_FIELDS, NUTRIENTS, FALLBACK_KG, Bad, Missing };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

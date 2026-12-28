@@ -14,8 +14,26 @@ in `data/`. **Never put data or tokens in a public repo.**
 The app writes readable files into the data folder. Open only what the question needs: `feed.md` (last 7 days, what is
 next) first, `INDEX.md` for which dates and exercises exist, `log/YYYY/YYYY-MM.md` for days, `progress/YYYY/<exercise>.md`
 for one exercise, `plan.md`, `body.md`, `records.md`. They are rewritten on every save: never edit them, edit the JSON.
-**While the person is training**, `live.md` on the branch `live` has the running session; read it again before every answer.
-Never edit or merge that branch.
+
+## While the person is training
+
+The running session is in two files on the branch `live` of the data repo, rewritten a few seconds after every set. (With their
+own server: the same two files in the data folder.)
+
+- `live.md`: for reading. The current exercise, sets done, what is left, last time's numbers, and which of your changes were taken over.
+- `live.json`: for changing. One row per set, plus a first row `"id":"session"` with the workout's `note`.
+
+1. Read `live.md` again before every answer, and check its "as of" time: an old one can mean the phone has no connection.
+2. To change something, get the newest `live.json`, edit only the rows it is about, keep every `id`, and commit to `live`. If GitHub
+   says the file changed, read it again and redo the edit. Never force-push, merge or delete the branch.
+3. In a row you can change:
+   - `kg`, `reps`, `rir`, `seconds`, `km`, `hr_avg`, `hr_max`: in a `done` row this corrects the set, in an `open` row it is the target
+   - `status`: `open`, `done` (they did it and tell you) or `skipped`, with an optional `reason`. Skipping an exercise = all its rows
+   - `exercise`: another machine, the same in all its rows. `note`: on the first row of the exercise
+   - an extra set or exercise: a new row without `id`, with `exercise`, `status` and the numbers. Rows can't be removed: use `skipped`
+4. The app reads it within about half a minute and shows what changed. **If both changed the same set, the app wins**; "Changes from
+   live.json" in `live.md` then says what was not taken over, and why.
+5. **Never add the running workout to the data files**: the app saves it there when it is finished. Then correct it there.
 
 ## Data files
 
@@ -33,9 +51,15 @@ one record per line; keep it that way so changes stay readable. Weights are kg, 
 - Timed exercises (planks) keep **seconds** in `reps`. Runs have `dist` (km) and seconds in `reps`.
 - Each run is its own entry. Leave out lists that were not recorded. Dumbbell weights are per hand.
 - Reuse an exercise's existing name; a new spelling starts a new history.
+- `instead_of` (optional): the exercise of the plan that this one replaced, for example because the machine was busy.
 
 **sessions.json**: a finished workout: `{"id":1,"day":"…","name":"Full Body A","minutes":50,"note":"…"}`,
 optionally `started` and `finished` (ISO times) and `times` (minutes per group and `break`). `minutes` is training time without long breaks.
+
+**skips.json**: sets and exercises that were planned but not done: `{"id":1,"day":"2026-01-05","session":"Full Body A","exercise":"Plank","skipped":3,"planned":3,"reason":"sore"}`.
+`reason` is optional, in the person's words. Read it before saying something was missed.
+**alternates.json**: machines that can stand in: `{"exercise":"Leg Press","usual":"","alternates":["Hack Squat"]}`. `exercise` is the name in the
+plan, `usual` what is done now if that is another one. The plan itself stays the same.
 
 **plans.json**: see `docs/starter-plan.json` for the shape. Exactly one plan has `"active": true`.
 - `schedule`: `rotation` (workouts follow each other, `rest_after` rest days) or `weekdays`
@@ -57,7 +81,8 @@ workout before it, and later ones shift by themselves. Removing the line takes i
 `lean_mass`, `muscle`, `visceral`, `sleep` (hours), `water` (litres), `note`.
 **scans.json**: body scans: `day`, `time`, `source`, `metrics`, `note` (metric names: `SCAN_METRICS` in `docs/engine.js`).
 **diary.json**: thoughts on a day: `day`, `time` (HH:MM, optional), `author` ("me" is the owner), `text`. Words with # are tags.
-**app.json**: the phone app's own settings; leave it alone. Records with an `app` field came from the phone: keep that field.
+**app.json**: the phone app's own settings; leave it alone. Records with `app` and `ref` came from the phone: keep
+both fields. You can correct such records like any other: the phone takes the change over, and if both changed the same value the phone wins.
 **foods.json** / **food_log.json**: foods with nutrition per serving, and servings eaten per day
 (`name` must match a food). **settings.json**: `{"protein_per_kg":1.6}`.
 
@@ -82,6 +107,7 @@ a health condition is a reason to check with a doctor first.
 
 - Plain JavaScript, no build step. Run `npm test`, and look at the page in a phone-sized window.
 - `docs/engine.js` has the rules and totals, also which session comes next and when (`coming`). It must stay free of network and page code.
+  `docs/appdays.js` carries corrections made elsewhere into the phone's own copy of a gym day.
   `docs/store.js` saves to GitHub, `docs/readable.js` writes the readable files. `docs/phone.html` is the phone app (one
   page with its own style and code), `docs/phone-store.js` connects it to the data. The other files draw the full web page.
 - `server/server.js` is the optional own server: the same rules and files without GitHub. `store.js` sends the same queue of

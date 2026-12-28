@@ -69,11 +69,15 @@ so there is one app to change. To build on your own computer: `cd android && ./g
 ## For your AI assistant
 
 Besides the JSON files, the app writes readable ones next to them: `feed.md` (last 7 days and what is next), `INDEX.md`,
-`log/` by month, `progress/` by exercise, `plan.md`, `body.md`, `records.md`. While a session runs, `live.md` on the branch
-`live` shows it set by set, so an assistant can follow along (turn off with `live: false` in `docs/config.js`).
+`log/` by month, `progress/` by exercise, `plan.md`, `body.md`, `records.md`.
+
+While a session runs, the branch `live` shows it set by set, and an assistant can change it too: correct a set, set the next
+weight, skip something. The app merges both; if both changed the same set, the app wins. Everything also works without a
+connection: the phone keeps what you log and merges when it is back (turn off with `live: false` in `docs/config.js`).
 
 ## Good to know
 
+- The exercise pictures (`docs/pics/`) were made with an image generator for this app. They show the idea, not perfect form.
 - **The token is the key to your data.** It is stored in the browser on that phone and only sent to
   GitHub. Anyone who has it can read and change that one repo. If a phone is lost, delete the token
   on GitHub.
