@@ -23,7 +23,7 @@ function runText(e, i) {
     : at('hr_avg') ? `HR ${at('hr_avg')} avg` : at('hr_max') ? `HR ${at('hr_max')} peak` : null;
   return [d != null ? `${d} km` : null, mmss2(sec), d ? `${mmss2(sec / d)}/km` : null,
     d ? `${(d / sec * 3600).toFixed(1)} km/h${lo != null || hi != null ? ` (${lo ?? '?'}–${hi ?? '?'})` : ''}` : null,
-    at('incline') != null ? `${at('incline')}% incline` : null, hr, at('splits') ? splitsText(at('splits')) : null]
+    at('incline') != null ? `${at('incline')}% incline` : null, at('climb') ? `${at('climb')} m climb` : null, hr, at('splits') ? splitsText(at('splits')) : null]
     .filter(Boolean).join(' · ');
 }
 // "8, 8.5, 9" with repeats folded ("8 ×3, 9"); "?" where a split has no value
@@ -34,7 +34,7 @@ function seriesText(a) {
 }
 // a run's splits ({step, spd, hr_avg, hr_max}, one value per split): "1 km splits 8, 8.5, 9 km/h, HR 140, 150, 158, peak 150, 160, 170"
 function splitsText(sp) {
-  return `${sp.step} km splits ` + [sp.spd && seriesText(sp.spd) + ' km/h', sp.hr_avg && 'HR ' + seriesText(sp.hr_avg),
+  return `${sp.step} km splits ` + [sp.sec && sp.sec.map(x => x == null ? '?' : mmss2(x)).join(', '), sp.spd && seriesText(sp.spd) + ' km/h', sp.hr_avg && 'HR ' + seriesText(sp.hr_avg),
     sp.hr_max && 'peak ' + seriesText(sp.hr_max)].filter(Boolean).join(', ');
 }
 // a bar per split, as tall as its speed (the slowest split sits at a third of the height)

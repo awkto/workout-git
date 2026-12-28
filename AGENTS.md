@@ -27,7 +27,7 @@ own server: the same two files in the data folder.)
 2. To change something, get the newest `live.json`, edit only the rows it is about, keep every `id`, and commit to `live`. If GitHub
    says the file changed, read it again and redo the edit. Never force-push, merge or delete the branch.
 3. In a row you can change:
-   - `kg`, `reps`, `rir`, `seconds`, `km`, `hr_avg`, `hr_max`: in a `done` row this corrects the set, in an `open` row it is the target
+   - `kg`, `reps`, `rir`, `seconds`, `km`, `hr_avg`, `hr_max`, `climb`: in a `done` row this corrects the set, in an `open` row it is the target
    - `status`: `open`, `done` (they did it and tell you) or `skipped`, with an optional `reason`. Skipping an exercise = all its rows
    - `exercise`: another machine, the same in all its rows. `note`: on the first row of the exercise
    - an extra set or exercise: a new row without `id`, with `exercise`, `status` and the numbers. Rows can't be removed: use `skipped`
@@ -51,6 +51,9 @@ one record per line; keep it that way so changes stay readable. Weights are kg, 
 - Timed exercises (planks) keep **seconds** in `reps`. Runs have `dist` (km) and seconds in `reps`.
 - Each run is its own entry. Leave out lists that were not recorded. Dumbbell weights are per hand.
 - Reuse an exercise's existing name; a new spelling starts a new history.
+- Outdoor runs are their own exercise, `Outdoor Run`, never compared with `Treadmill Run` (records and pace trends are apart). Optional
+  fields: `climb` (metres, one per run), `device` (text, what recorded it, e.g. `"Garmin"`; only a note, not for reports), and the time of
+  each km as `"splits":[{"step":1,"sec":[360,365,355,80]}]`: one value per km, the last one for the part that is left.
 - `instead_of` (optional): the exercise of the plan that this one replaced, for example because the machine was busy.
 
 **sessions.json**: a finished workout: `{"id":1,"day":"…","name":"Full Body A","minutes":50,"note":"…"}`,

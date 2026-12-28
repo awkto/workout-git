@@ -8,7 +8,7 @@
 const AppDays = (() => {
   const E = typeof Engine !== 'undefined' ? Engine : require('./engine.js');
   class Unfit extends Error { }
-  const COLS = { weights: 'kg', rir: 'rir', dist: 'km', hr_avg: 'hra', hr_max: 'hr', incline: 'incline' };
+  const COLS = { weights: 'kg', rir: 'rir', dist: 'km', hr_avg: 'hra', hr_max: 'hr', incline: 'incline', climb: 'climb' };
   const J = x => JSON.stringify(x ?? null), at = (r, k, i) => r?.[k]?.[i] ?? null, need = (x, why) => { if (!x) throw new Unfit(why); return x; };
   let n = 0; const uid = () => 's' + Date.now().toString(36) + (n++).toString(36) + Math.random().toString(36).slice(2, 8);
 
@@ -19,6 +19,7 @@ const AppDays = (() => {
     sp.spd.forEach((v, j) => { const to = Math.min(km, E.round((j + 1) * sp.step, 2)); if (r.length && sp.step < .5 && r.at(-1).v === v) r.at(-1).to = to; else r.push({ to, v, t: 1 }); });
     return { m: { 1: '1', .5: '0.5' }[sp.step] || 'own', r };
   }
+  const putLaps = (v, sp) => { if (sp?.sec) v.ks = { st: sp.step, s: sp.sec }; else delete v.ks; };      // the time of each km, outdoors
   // write what changed between set i of the old row and set j of the new one
   function put(v, old, i, now, j, timed) {
     if (at(old, 'reps', i) !== now.reps[j]) v[timed ? 'time' : 'reps'] = now.reps[j];
@@ -27,7 +28,8 @@ const AppDays = (() => {
       if (b !== null) v[k] = b; else if (k === 'kg' && 'kg' in v) v.kg = 0; else delete v[k];
     }
     const a = at(old, 'splits', i), b = at(now, 'splits', j);
-    if (J(a) !== J(b) || b && at(old, 'dist', i) !== at(now, 'dist', j)) { const sp = speeds(b, v.km); if (sp) v.sp = sp; else if (a) delete v.sp; }
+    if (J(a) !== J(b) || b && at(old, 'dist', i) !== at(now, 'dist', j)) { const sp = speeds(b, v.km); if (sp) v.sp = sp; else if (a) delete v.sp; putLaps(v, b); }
+    if ((now.device || '') !== (old?.device || '')) v.dev = now.device || '';
   }
   const ownNote = t => String(t || '').replace(/^kg per hand(\. |$)/, '');
   function putRest(item, row) {
@@ -52,7 +54,7 @@ const AppDays = (() => {
         const v = Object.fromEntries(Object.entries((sets.at(-1) || mine.get(ids[0])).v).filter(([k]) => ['reps', 'time', 'kg', 'km'].includes(k)));
         s = { id: uid(), v, done: true }; v[timed ? 'time' : 'reps'] = now.reps[j];
         for (const [col, k] of Object.entries(COLS)) { const b = at(now, col, j); if (b === null) delete v[k]; else v[k] = b; }
-        const sp = speeds(at(now, 'splits', j), v.km); if (sp) v.sp = sp;
+        const sp = speeds(at(now, 'splits', j), v.km); if (sp) v.sp = sp; putLaps(v, at(now, 'splits', j)); if (now.device) v.dev = now.device;
       } else { s = need(mine.get(ids[i]), 'set not found'); put(s.v, old, i, now, j, timed); }
       sets.push(s);
     }

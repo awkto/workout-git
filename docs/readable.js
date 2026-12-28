@@ -81,7 +81,7 @@ const Readable = (() => {
   const clock = s => { const m = Math.round(Math.max(0, s) / 60); return m >= 60 ? `${m / 60 | 0} h ${m % 60} min` : `${m} min`; };
   const long = s => { s = Math.round(s || 0); return s >= 3600 ? `${s / 3600 | 0}:${String(s % 3600 / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : F.mmss(s); };
   function setText(v, fields) {
-    let t = v.km ? `${v.km} km${v.time ? ' in ' + long(v.time) : ''}${v.hra ? `, HR ${v.hra} avg` : ''}${v.hr ? `, HR ${v.hr} max` : ''}` : v.reps != null ? (v.kg ? `${v.kg} kg x ${v.reps}` : `${v.reps} reps`) : v.time ? long(v.time) : 'done';
+    let t = v.km ? `${v.km} km${v.time ? ' in ' + long(v.time) : ''}${v.hra ? `, HR ${v.hra} avg` : ''}${v.hr ? `, HR ${v.hr} max` : ''}${v.climb ? `, climb ${v.climb} m` : ''}` : v.reps != null ? (v.kg ? `${v.kg} kg x ${v.reps}` : `${v.reps} reps`) : v.time ? long(v.time) : 'done';
     if (v.rir != null) t += `, RIR ${v.rir}`;
     for (const [k, x] of Object.entries(v)) if (fields[k] && !['kg', 'reps', 'rir', 'time', 'km', 'hra', 'hr'].includes(k) && x) t += `, ${line(fields[k].n)}${x === true ? '' : ` ${x} ${line(fields[k].u)}`}`;
     return t;

@@ -13,9 +13,9 @@ const Engine = (() => {
   const CARDIO = {
     dist: ['distance (km)', false, 300], spd_lo: ['min speed (km/h)', false, 60], spd_hi: ['max speed (km/h)', false, 60],
     incline: ['incline (%)', false, 40], hr_avg: ['average HR', true, 250], hr_max: ['peak HR', true, 250],
-    rest: ['rest (s)', true, 3600],
+    climb: ['climb (m)', true, 9000], rest: ['rest (s)', true, 3600],
   };
-  const SPLIT_FIELDS = { spd: ['split speed (km/h)', false, 60], hr_avg: ['split average HR', true, 250], hr_max: ['split peak HR', true, 250] };
+  const SPLIT_FIELDS = { spd: ['split speed (km/h)', false, 60], hr_avg: ['split average HR', true, 250], hr_max: ['split peak HR', true, 250], sec: ['split time (s)', true, 36000] };
   const MAX_SPLITS = 1000;
   const BODY_FIELDS = {
     weight: ['Weight', 'kg', 400], waist: ['Waist', 'cm', 300], body_fat: ['Body fat', '%', 80],
@@ -133,7 +133,7 @@ const Engine = (() => {
     while (out.length < n) out.push(out.at(-1));
     return out;
   }
-  // splits of each run: one item per set, null or {step: km, spd: [...], hr_avg: [...], hr_max: [...]}
+  // splits of each run: one item per set, null or {step: km, spd: [...], sec: [...], hr_avg: [...], hr_max: [...]}
   function parseSplits(v, dists) {
     if (typeof v === 'string') {
       try { v = v.trim() ? JSON.parse(v) : null; } catch { throw new Bad('splits: send a list with one item per set'); }
@@ -249,6 +249,7 @@ const Engine = (() => {
     for (const [k, v] of Object.entries({ weights, rir, ...cardio, splits })) if (v.length) rec[k] = v;
     const io = has(body, 'instead_of') || !old ? body.instead_of : old.instead_of;     // the exercise of the plan this one was done for
     if (io && lc(canonExercise(db, io)) !== lc(exercise)) rec.instead_of = canonExercise(db, io);
+    const device = squash(has(body, 'device') || !old ? body.device : old.device, 40); if (device) rec.device = device;     // what a run was recorded with
     if (old?.app) rec.app = old.app;
     if (old?.ref) rec.ref = old.ref;
     rec.note = text(body.note, 500);
@@ -662,7 +663,7 @@ const Engine = (() => {
     };
     for (const k of Object.keys(CARDIO)) out[k] = r[k] || [];
     out.km = dist.length ? round(dist.reduce((a, d) => a + (d || 0), 0), 2) : null;
-    return { ...out, splits: r.splits || [], session: r.session || '', instead_of: r.instead_of || '', note: r.note || '' };
+    return { ...out, splits: r.splits || [], session: r.session || '', instead_of: r.instead_of || '', device: r.device || '', note: r.note || '' };
   }
   const newest = (a, b) => cmp(b.day, a.day) || b.id - a.id;
   function getPlans(db) {

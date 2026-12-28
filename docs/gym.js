@@ -492,7 +492,7 @@ const SPLIT_COLS = { spd: 'sp_spd', hr_avg: 'sp_hr', hr_max: 'sp_hrx' }, MAX_SPL
 const splitCols = box => Object.fromEntries(Object.entries(SPLIT_COLS).map(([k, n]) => [k, $$(`[name=${n}]`, box).map(i => i.value.trim().replace(',', '.'))]));
 function syncSplits(vals) {
   const box = $('#spRows'); if (!box) return;
-  if (box.dataset.init) { vals = JSON.parse(box.dataset.init); delete box.dataset.init; }
+  if (box.dataset.init) { vals = JSON.parse(box.dataset.init); delete box.dataset.init; if (vals.sec) box.dataset.sec = JSON.stringify(vals.sec); }
   const step = +box.dataset.step, d = parseFloat($('#workout [name=dist]').value);
   const n = d > 0 ? Math.ceil(d / step - 1e-6) : 0;
   if (!vals && box.dataset.n === n + '/' + d) return;
@@ -513,6 +513,9 @@ function readSplits(card) {
   for (const [k, col] of Object.entries(splitCols(box))) {
     if (col.some(x => x !== '')) sp[k] = col.map(x => x === '' ? null : isNaN(+x) ? x : +x);
   }
+  // the time per km comes from the phone and has no box here: it stays as long as the splits are the same ones
+  const sec = JSON.parse(box.dataset.sec || 'null');
+  if (sec && sec.length === $$('[name=sp_spd]', box).length) sp.sec = sec;
   return Object.keys(sp).length > 1 ? sp : null;
 }
 // "6 splits · 8–10.5 km/h · 39:07 at these speeds"; typing split speeds also sets the run's speed range

@@ -126,6 +126,15 @@ test('a live write with a lost answer, and somebody writing on top of it', async
   gh.fail(m => m === 'PATCH' ? 'lost' : null); await assert.rejects(a.http('PUT', '/api/app/state/live', { rows: R(2), seen: v.sha })); gh.fail(null); gh.editLive(JSON.stringify([...R(2), { id: 'gpt' }]));
   const z = await a.http('GET', '/api/app/live-in'); assert.deepEqual(z.mine, R(2)); assert.equal(z.rows.length, 3); assert.notEqual(z.wrote, v.wrote);
 });
+test('an outdoor run: climb, device and the time of each km, both ways', async () => {
+  const m = await withDay(), full = w => { const x = wire(m.u), v = m.u.hist[0].items.find(i => i.ex === 'Outdoor Run')?.sets[0].v; if (!v) return x; Object.assign(x.entries.find(e => e.exercise === 'Outdoor Run'), { reps: [v.time], weights: [], dist: [v.km], climb: v.climb ? [v.climb] : [], device: v.dev || '', splits: v.ks ? [{ step: v.ks.st, sec: v.ks.s }] : [] }); return x; };
+  m.a.Backend.local = () => full(); m.save = () => m.a.http('PUT', '/api/app/days/day-1', full()); m.sync = async () => { const r = await m.a.get(); for (const d of r.days) { m.u = d.payload; m.a.took('day-1', full()); } return r; };
+  m.u.hist[0].items.push({ id: 'o', ex: 'Outdoor Run', io: 'Treadmill Run', sets: [{ id: 'os', done: true, v: { km: 3.2, time: 1160, climb: 30, dev: 'Garmin', ks: { st: 1, s: [360, 365, 355, 80] } } }] }); await m.save(); await m.sync();
+  const r = m.one('Outdoor Run'); assert.deepEqual([r.climb, r.device, r.splits, r.instead_of, r.spd_lo], [[30], 'Garmin', [{ step: 1, sec: [360, 365, 355, 80] }], 'Treadmill Run', undefined]);
+  const md = m.gh.read('data/log/2026/2026-01.md'); assert.match(md, /climb 30 m/); assert.match(md, /splits every 1 km: 6:00, 6:05, 5:55, 1:20/); assert.doesNotMatch(md, /Garmin/);
+  m.set('Outdoor Run', { climb: [41], device: 'Fitbit', splits: [{ step: 1, sec: [361, 365, 354, 80] }] }); await m.sync(); assert.deepEqual(m.u.hist[0].items.at(-1).sets[0].v, { km: 3.2, time: 1160, climb: 41, dev: 'Fitbit', ks: { st: 1, s: [361, 365, 354, 80] } }); await settled(m);
+  m.a.store.request('PUT', '/api/entries/' + r.id, { day: r.day, exercise: r.exercise, session: r.session, reps: '1161' }); await m.sync(); assert.equal(m.one('Outdoor Run').device, 'Fitbit'); assert.equal(m.u.hist[0].items.at(-1).sets[0].v.time, 1161);
+});
 test('machines that can stand in', async () => {
   const gh = fake(), a = phone(); net(gh); await a.connect(conn); await a.http('PUT', '/api/app/alternates', { exercise: 'Leg Press', usual: 'Hack Squat', alternates: ['Leg Press', 'Belt Squat', 'hack squat'] });
   const r = await a.get(); assert.deepEqual(r.alternates, [{ exercise: 'Leg Press', usual: 'Hack Squat', alternates: ['Leg Press', 'Belt Squat'] }]); assert.match(gh.read('data/plan.md'), /\| Leg Press \| Hack Squat \| Leg Press, Belt Squat \|/);
