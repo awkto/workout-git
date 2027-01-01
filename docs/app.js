@@ -34,6 +34,7 @@ function seriesText(a) {
 }
 // a run's splits ({step, spd, hr_avg, hr_max}, one value per split): "1 km splits 8, 8.5, 9 km/h, HR 140, 150, 158, peak 150, 160, 170"
 function splitsText(sp) {
+  if (sp.ends) return sp.ends.map((end,i)=>[end+' km',sp.spd?.[i] && sp.spd[i]+' km/h',sp.elapsed?.[i] && mmss2(Math.round(sp.elapsed[i])),sp.hr_end?.[i] && sp.hr_end[i]+' bpm'].filter(Boolean).join(' · ')).join(', ');
   return `${sp.step} km splits ` + [sp.sec && sp.sec.map(x => x == null ? '?' : mmss2(x)).join(', '), sp.spd && seriesText(sp.spd) + ' km/h', sp.hr_avg && 'HR ' + seriesText(sp.hr_avg),
     sp.hr_max && 'peak ' + seriesText(sp.hr_max)].filter(Boolean).join(', ');
 }

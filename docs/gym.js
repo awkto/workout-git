@@ -368,7 +368,8 @@ function setHTML(x, it, block, items) {
       <div class="rlabel">Heart rate <span class="muted">bpm, optional</span></div>
       <div class="pair"><input name="hr_avg" value="${cv.hr_avg ?? ''}" inputmode="numeric" placeholder="avg"><span>/</span><input name="hr_max" value="${cv.hr_max ?? ''}" inputmode="numeric" placeholder="peak"></div>
     </div>
-    ${(() => { const step = sp?.step ?? last?.splits?.find(Boolean)?.step ?? 1, steps = [...new Set([1, 0.5, 0.1, step])];
+    ${(() => { if (sp?.ends) return `<div class="muted" data-marks="${esc(JSON.stringify(sp))}">${sp.ends.length} recorded splits · Edit individual marks on the phone</div>`;
+      const step = sp?.step ?? last?.splits?.find(Boolean)?.step ?? 1, steps = [...new Set([1, 0.5, 0.1, step])];
       return `<details class="splits"${sp ? ' open' : ''}>
       <summary>Splits <span class="muted">speed and heart rate per km, optional</span></summary>
       <div class="spstep"><span class="muted">Every</span>${steps.map(v => `<button type="button" class="${v === step ? 'on' : ''}" data-act="spstep" data-v="${v}">${v} km</button>`).join('')}</div>
@@ -508,6 +509,8 @@ function syncSplits(vals) {
 }
 // what was typed, as the API wants it: null when every row is blank
 function readSplits(card) {
+  const saved = $('[data-marks]', card);
+  if (saved) return JSON.parse(saved.dataset.marks);
   const box = $('#spRows', card); if (!box) return null;
   const sp = { step: +box.dataset.step };
   for (const [k, col] of Object.entries(splitCols(box))) {

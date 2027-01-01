@@ -65,3 +65,11 @@ test('goal and dates are saved, checked, and go with their plan', () => {
   db.schedule.push({ cycle: 5, workout: 'Gone', skip: 1 }, { cycle: 'x' }, { cycle: 6, workout: 'Push A', date: 'soon' }, { cycle: 6, workout: 'Pull A', date: '2027-01-06' }); assert.deepEqual(st().schedule.map(m => m.workout), ['Pull A', 'Push B', 'Pull A']);   // odd lines written by hand
   E.apply(db, { method: 'DELETE', path: 'plans/1', id: ++id }); assert.ok(!db.schedule.some(m => m.plan_id));
 });
+
+test('uneven run marks preserve timed splits and point HR samples', () => {
+  const run = { day: '2026-01-05', exercise: 'Treadmill Run', reps: [770], dist: [2.030451] };
+  const sp = { ends: [1.012345, 2.030451], spd: [9, 10], elapsed: [405, 365], hr_end: [null, 150] };
+  const put = splits => post(E.emptyDb(), 'entries', { ...run, splits: [splits] });
+  assert.deepEqual(put(sp).splits, [sp]);
+  assert.throws(() => put({ ...sp, ends: [1, 1] }), /split marks/);
+});

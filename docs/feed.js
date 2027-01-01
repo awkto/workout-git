@@ -16,7 +16,8 @@ const Feed = (() => {
     for (const v of vals) { if (out.length && out.at(-1)[0] === v) out.at(-1)[1]++; else out.push([v, 1]); }
     return out.map(([v, n]) => (v === null ? '?' : g(v)) + (n > 1 ? ` ×${n}` : '')).join(', ');
   }
-  const splits = sp => `splits every ${g(sp.step)} km: ` + [sp.sec && sp.sec.map(x => x === null ? '?' : mmss(x)).join(', '), sp.spd && `${series(sp.spd)} km/h`, sp.hr_avg && `HR avg ${series(sp.hr_avg)}`, sp.hr_max && `HR peak ${series(sp.hr_max)}`].filter(Boolean).join(', ');
+  const splits = sp => sp.ends ? 'splits: ' + sp.ends.map((end,i) =>
+    [end + ' km', sp.spd?.[i] && sp.spd[i] + ' km/h', sp.elapsed?.[i] && mmss(Math.round(sp.elapsed[i])), sp.hr_end?.[i] && sp.hr_end[i] + ' bpm'].filter(Boolean).join(' · ')).join(', ') : `splits every ${g(sp.step)} km: ` + [sp.sec && sp.sec.map(x => x === null ? '?' : mmss(x)).join(', '), sp.spd && `${series(sp.spd)} km/h`, sp.hr_avg && `HR avg ${series(sp.hr_avg)}`, sp.hr_max && `HR peak ${series(sp.hr_max)}`].filter(Boolean).join(', ');
   function run(e, i) {
     const at = k => e[k]?.[i] ?? null, d = at('dist') || 0, sec = e.reps[i], parts = [];
     if (d && sec) parts.push(`${mmss(sec / d)}/km, avg ${(d / sec * 3600).toFixed(1)} km/h`);

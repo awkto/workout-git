@@ -15,7 +15,9 @@ const Engine = (() => {
     incline: ['incline (%)', false, 40], hr_avg: ['average HR', true, 250], hr_max: ['peak HR', true, 250],
     climb: ['climb (m)', true, 9000], rest: ['rest (s)', true, 3600],
   };
-  const SPLIT_FIELDS = { spd: ['split speed (km/h)', false, 60], hr_avg: ['split average HR', true, 250], hr_max: ['split peak HR', true, 250], sec: ['split time (s)', true, 36000] };
+  const SPLIT_FIELDS = {
+    ends: ['split end (km)', false, 300], elapsed: ['split seconds', false, 360000], hr_end: ['HR at split', true, 300],
+    spd: ['split speed (km/h)', false, 60], hr_avg: ['split average HR', true, 250], hr_max: ['split peak HR', true, 250], sec: ['split time (s)', true, 36000] };
   const MAX_SPLITS = 1000;
   const BODY_FIELDS = {
     weight: ['Weight', 'kg', 400], waist: ['Waist', 'cm', 300], body_fat: ['Body fat', '%', 80],
@@ -126,7 +128,7 @@ const Engine = (() => {
       const val = whole && !/^[+-]?\d+$/.test(x) ? NaN : parseNum(x);
       if (Number.isNaN(val)) throw new Bad(`${name}: use a number per set, e.g. 60,60,57.5`);
       if (val < 0 || val > hi) throw new Bad(`${name} out of range`);
-      return round(val, 2);
+      return round(val, name === 'distance (km)' ? 6 : 2);
     });
     if (!out.some(x => x !== null)) return [];
     if (out.length > n) throw new Bad(`${name}: ${out.length} values for ${n} sets`);
@@ -164,7 +166,7 @@ const Engine = (() => {
         const val = whole && !/^\d+$/.test(String(x)) ? NaN : parseNum(x);
         if (Number.isNaN(val)) throw new Bad(`${label}: use a number per split, e.g. 8, 8.5, 9`);
         if (val <= 0 || val > hi) throw new Bad(`${label} out of range`);
-        return round(val, 2);
+        return round(val, k === 'ends' || k === 'elapsed' ? 6 : 2);
       });
       if (vals.some(x => x !== null)) lists[k] = vals;
     }
@@ -178,13 +180,17 @@ const Engine = (() => {
     if (step < 0.01 || step > 100) throw new Bad(`${where}: step must be between 0.01 and 100 km`);
     step = round(step, 3);
     if (!dist) throw new Bad(`${where}: the run needs a distance`);
-    if (!((n - 1) * step + 1e-6 < dist && dist <= n * step + step * 0.1 + 1e-6))
+    if (lists.ends) {
+      if (lists.ends.some((x,j) => x == null || x <= (lists.ends[j-1] || 0)) || Math.abs(lists.ends.at(-1) - dist) > 1e-5)
+        throw new Bad(`${where}: split marks must increase and end at the run distance`);
+      if (!lists.spd && !lists.elapsed) throw new Bad(`${where}: split marks need speeds or times`);
+    } else if (!((n - 1) * step + 1e-6 < dist && dist <= n * step + step * 0.1 + 1e-6))
       throw new Bad(`${where}: ${n} splits of ${g(step)} km don't fit ${g(dist)} km (that is ${Math.max(1, Math.ceil((dist - 1e-6) / step))} splits)`);
     (lists.hr_avg || []).forEach((a, j) => {
       const m = lists.hr_max?.[j];
       if (a != null && m != null && a > m) throw new Bad(`${where}: split ${j + 1} average HR is above its peak`);
     });
-    return { step, ...lists };
+    return lists.ends ? lists : { step, ...lists };
   }
 
   /* ---------- the db ---------- */
